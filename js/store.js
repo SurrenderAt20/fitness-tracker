@@ -1,5 +1,6 @@
-// A store has: kind, listWorkouts(person), saveWorkout(workout, sets) → id, deleteWorkout(id).
-// A workout is { id, person, date, day_key, body_weight_kg, created_at, sets: [...] }
+// A store has: kind, listWorkouts(person), saveWorkout(workout, sets) → id, deleteWorkout(id),
+// and for check-in photos uploadPhoto(person, dataUrl) → path, photoUrl(path), deletePhoto(path).
+// A workout is { id, person, date, day_key, body_weight_kg, photo_path, created_at, sets: [...] }
 // and a set is { exercise, set_no, weight_kg, reps }.
 
 export async function createStore({ SUPABASE_URL, SUPABASE_ANON_KEY }) {
@@ -10,30 +11,52 @@ export async function createStore({ SUPABASE_URL, SUPABASE_ANON_KEY }) {
   return localStore();
 }
 
+const BUCKET = 'checkins';
+const PHOTO_SETUP = 'Check-in photos need a one-time setup in Supabase: run supabase/checkin-photos.sql in the SQL Editor.';
+
 function supabaseStore(sb) {
   const check = ({ data, error }) => {
     if (error) throw new Error(error.message);
     return data;
   };
+  const SETS = 'sets(exercise, set_no, weight_kg, reps)';
   return {
     kind: 'supabase',
     async listWorkouts(person) {
-      const data = check(
-        await sb
-          .from('workouts')
-          .select('id, person, date, day_key, body_weight_kg, created_at, sets(exercise, set_no, weight_kg, reps)')
-          .eq('person', person)
-      );
-      return sortWorkouts(data);
+      const q = (cols) => sb.from('workouts').select(`${cols}, ${SETS}`).eq('person', person);
+      let res = await q('id, person, date, day_key, body_weight_kg, photo_path, created_at');
+      // Until the photo column exists, keep working without it.
+      if (res.error?.code === '42703') res = await q('id, person, date, day_key, body_weight_kg, created_at');
+      return sortWorkouts(check(res));
+    },
+    async uploadPhoto(person, dataUrl) {
+      const blob = await (await fetch(dataUrl)).blob();
+      const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const path = `${person}/${new Date().toISOString().slice(0, 10)}-${id}.jpg`;
+      const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (error) throw new Error(/bucket|not found|row-level|policy/i.test(error.message) ? PHOTO_SETUP : error.message);
+      return path;
+    },
+    photoUrl(path) {
+      return sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    },
+    async deletePhoto(path) {
+      await sb.storage.from(BUCKET).remove([path]);
     },
     async saveWorkout(w, sets) {
       const row = { person: w.person, date: w.date, day_key: w.day_key, body_weight_kg: w.body_weight_kg };
+      // Only send the photo column when there is a photo, so saving works before the photo setup.
+      if (w.photo_path !== undefined) row.photo_path = w.photo_path;
       let id = w.id;
+      const failed = (res) => {
+        if (res.error?.code === '42703' || /photo_path/.test(res.error?.message ?? '')) throw new Error(PHOTO_SETUP);
+        return check(res);
+      };
       if (id) {
-        check(await sb.from('workouts').update(row).eq('id', id));
+        failed(await sb.from('workouts').update(row).eq('id', id));
         check(await sb.from('sets').delete().eq('workout_id', id));
       } else {
-        id = check(await sb.from('workouts').insert(row).select('id').single()).id;
+        id = failed(await sb.from('workouts').insert(row).select('id').single()).id;
       }
       if (sets.length) {
         check(await sb.from('sets').insert(sets.map((s) => ({ ...s, workout_id: id }))));
@@ -48,6 +71,7 @@ function supabaseStore(sb) {
 
 function localStore() {
   const KEY = 'ft.workouts.v1';
+  const PHOTOS = 'ft.photos.v1';
   const read = () => {
     try {
       return JSON.parse(localStorage.getItem(KEY)) || [];
@@ -73,6 +97,7 @@ function localStore() {
         date: w.date,
         day_key: w.day_key,
         body_weight_kg: w.body_weight_kg,
+        photo_path: w.photo_path !== undefined ? w.photo_path : k >= 0 ? all[k].photo_path ?? null : null,
         created_at: k >= 0 ? all[k].created_at : new Date().toISOString(),
         sets: sets.map((s) => ({ ...s })),
       };
@@ -83,6 +108,22 @@ function localStore() {
     },
     async deleteWorkout(id) {
       write(read().filter((w) => w.id !== id));
+    },
+    // On this device only, photos live in localStorage next to the workouts.
+    async uploadPhoto(person, dataUrl) {
+      const path = `${person}/${uid()}.jpg`;
+      const photos = JSON.parse(localStorage.getItem(PHOTOS) || '{}');
+      photos[path] = dataUrl;
+      localStorage.setItem(PHOTOS, JSON.stringify(photos));
+      return path;
+    },
+    photoUrl(path) {
+      return JSON.parse(localStorage.getItem(PHOTOS) || '{}')[path] ?? '';
+    },
+    async deletePhoto(path) {
+      const photos = JSON.parse(localStorage.getItem(PHOTOS) || '{}');
+      delete photos[path];
+      localStorage.setItem(PHOTOS, JSON.stringify(photos));
     },
   };
 }

@@ -5,6 +5,7 @@ const { PROGRAM, WEIGH_IN } = await import(`./program.js${V}`);
 const config = await import(`./config.js${V}`);
 const { createStore } = await import(`./store.js${V}`);
 const { openPicker } = await import(`./picker.js${V}`);
+const { takePhoto } = await import(`./camera.js${V}`);
 const { PEOPLE } = config;
 
 const DAYS = [...PROGRAM.days, WEIGH_IN];
@@ -30,6 +31,8 @@ const shortDate = (iso) => dateOf(iso).toLocaleDateString('en-GB', { day: 'numer
 const dayByKey = (k) => DAYS.find((d) => d.key === k);
 const dayName = (k) => dayByKey(k)?.name ?? k;
 
+const ICON_CAMERA =
+  '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8h3.2l1.8-2.6h7l1.8 2.6h3.2v11h-17z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.2" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
 const ICON_UP = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5l4.5 5H7.5v4h-3v-4H1.5z" fill="currentColor"/></svg>';
 const ICON_STAR =
   '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7 7.5.7-5.6 5 1.7 7.3L12 18.2 5.4 22l1.7-7.3-5.6-5L9 9z" fill="currentColor"/></svg>';
@@ -277,6 +280,7 @@ function buildForm(date, dayKey) {
     date,
     dayKey,
     bodyWeight: null,
+    photoPath: null,
     exercises: day.exercises.map((ex) => {
       const last = lastSets(ex.name, date, null);
       // Cardio always starts from the day's target; the same bike is 30 or 60 min depending on the day.
@@ -293,6 +297,7 @@ function formFromWorkout(w) {
     date: w.date,
     dayKey: w.day_key,
     bodyWeight: w.body_weight_kg,
+    photoPath: w.photo_path ?? null,
     exercises: exerciseOrder(w.day_key, w.sets).map((name) => {
       const def = day.exercises.find((e) => e.name === name);
       const logged = w.sets.filter((s) => s.exercise === name).sort((a, b) => a.set_no - b.set_no);
@@ -435,6 +440,23 @@ function dayEnter(dir) {
   play(viewLog.querySelector('.seg[aria-pressed="true"]'), [{ transform: 'scale(0.9)' }, { transform: 'scale(1)' }], { duration: 260 });
 }
 
+// Gym check-in: a photo taken in the app's own camera, never picked from the library.
+function checkinRow(f) {
+  const src = f.photoData ?? (f.photoPath ? store.photoUrl(f.photoPath) : '');
+  if (!src) {
+    return `<button type="button" class="checkin" data-act="photo">
+      <span class="checkin-icon">${ICON_CAMERA}</span>
+      <span class="checkin-text">Gym check-in<small>Take a photo to show you were there</small></span>
+      <span class="checkin-go">Take photo</span>
+    </button>`;
+  }
+  return `<button type="button" class="checkin has" data-act="photo" aria-label="Gym check-in photo. Tap to retake">
+    <img src="${esc(src)}" alt="" class="checkin-thumb">
+    <span class="checkin-text">Checked in<small>${f.photoData ? 'Saved when you save the workout' : 'Saved with this workout'}</small></span>
+    <span class="checkin-go">Retake</span>
+  </button>`;
+}
+
 function renderLog() {
   const f = state.form;
   const day = dayByKey(f.dayKey);
@@ -467,7 +489,8 @@ function renderLog() {
     <button type="button" class="bw-row" data-act="bw">
       <span class="bw-label">Body weight</span>
       ${f.bodyWeight != null ? `<span class="bw-val">${fmt(f.bodyWeight)}<small>kg</small></span>` : '<span class="bw-val empty">Add</span>'}
-    </button>`;
+    </button>
+    ${isWeighIn ? '' : checkinRow(f)}`;
 
   let total = 0;
   let checked = 0;
@@ -618,6 +641,18 @@ viewLog.addEventListener('click', async (e) => {
       break;
     }
 
+    case 'photo': {
+      const shot = await takePhoto({ title: 'Gym check-in', caption: `${state.person}, ${(dayByKey(f.dayKey)?.headline ?? [dayName(f.dayKey)]).join(' ')}` });
+      if (shot) {
+        f.photoData = shot;
+        f.photoUploaded = null;
+        touch();
+        renderLog();
+        play(viewLog.querySelector('.checkin-thumb'), [{ opacity: 0, transform: 'scale(0.6)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 320 });
+      }
+      break;
+    }
+
     case 'check':
       ex.sets[j].done = !ex.sets[j].done;
       touch();
@@ -674,7 +709,7 @@ async function save(btn) {
       sets.push({ exercise: ex.name, set_no: j + 1, weight_kg: ex.type === 'weight' ? s.weight : null, reps: s.reps });
     });
   }
-  if (!sets.length && f.bodyWeight == null) {
+  if (!sets.length && f.bodyWeight == null && !f.photoData) {
     toast(f.dayKey === WEIGH_IN.key ? 'Add your body weight first.' : 'Fill in at least one set first.');
     return;
   }
@@ -682,10 +717,13 @@ async function save(btn) {
   const wasUpdate = Boolean(f.id);
   const weekBefore = new Set(doneInWeek(f.date));
   try {
-    await store.saveWorkout(
-      { id: f.id, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight },
-      sets
-    );
+    // A new check-in photo is uploaded first; a retry after a failed save reuses it.
+    const oldPhoto = f.photoPath;
+    if (f.photoData && !f.photoUploaded) f.photoUploaded = await store.uploadPhoto(state.person, f.photoData);
+    const row = { id: f.id, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight };
+    if (f.photoUploaded) row.photo_path = f.photoUploaded;
+    await store.saveWorkout(row, sets);
+    if (f.photoUploaded && oldPhoto && oldPhoto !== f.photoUploaded) store.deletePhoto(oldPhoto).catch(() => {});
     clearDraft(f);
     await loadWorkouts();
     state.form = buildForm(f.date, f.dayKey);
@@ -725,7 +763,7 @@ function renderHistory() {
         <button type="button" class="h-head" data-act="toggle" data-id="${w.id}" aria-expanded="${open}">
           <span class="h-date">${niceDate(w.date)}</span>
           <span class="h-day">${esc(dayName(w.day_key))}</span>
-          <span class="h-bw">${w.body_weight_kg != null ? `${fmt(w.body_weight_kg)} kg` : ''}</span>
+          <span class="h-bw">${w.photo_path ? `<span class="h-cam" aria-label="Check-in photo">${ICON_CAMERA}</span>` : ''}${w.body_weight_kg != null ? `${fmt(w.body_weight_kg)} kg` : ''}</span>
         </button>
         ${
           open
@@ -739,7 +777,8 @@ function renderHistory() {
                     .join('')}</span></div>`
                 )
                 .join('')}
-              ${!exercises.length ? '<p class="h-none">Body weight only</p>' : ''}
+              ${!exercises.length ? `<p class="h-none">${w.photo_path ? 'Check-in photo, no sets logged' : 'Body weight only'}</p>` : ''}
+              ${w.photo_path ? `<img class="h-photo" src="${esc(store.photoUrl(w.photo_path))}" alt="Gym check-in photo, ${esc(niceDate(w.date))}" loading="lazy">` : ''}
               <div class="h-actions">
                 <button type="button" class="pill" data-act="edit" data-id="${w.id}">Edit</button>
                 <button type="button" class="link danger" data-act="delete" data-id="${w.id}">Delete</button>
@@ -777,6 +816,7 @@ viewHistory.addEventListener('click', async (e) => {
       if (!confirm(`Delete ${dayName(w.day_key)} from ${niceDate(w.date)}? This can't be undone.`)) return;
       try {
         await store.deleteWorkout(w.id);
+        if (w.photo_path) store.deletePhoto(w.photo_path).catch(() => {});
         await loadWorkouts();
         if (state.form?.id === w.id) state.form = buildForm(state.form.date, state.form.dayKey);
         renderAll();

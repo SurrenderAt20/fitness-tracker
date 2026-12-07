@@ -10,11 +10,12 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 - `js/store.js`: saving and loading (Supabase, or this device only when Supabase isn't set up)
 - `js/picker.js`: the scroll-or-type number picker
 - `supabase/schema.sql`: the database tables
+- `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 
 ## Connect Supabase
 
 1. Create a free project at supabase.com.
-2. In the project, open **SQL Editor**, paste `supabase/schema.sql` and run it.
+2. In the project, open **SQL Editor**, paste `supabase/schema.sql` and run it. Then do the same with `supabase/checkin-photos.sql`.
 3. Open **Project Settings → API** and copy the Project URL and the anon (publishable) key into `js/config.js`.
 
 Without these values, the app saves logs in the browser on the current device only.
