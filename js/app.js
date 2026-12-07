@@ -1,0 +1,464 @@
+import { PROGRAM, WEIGH_IN } from './program.js';
+import { PEOPLE } from './config.js';
+import { createStore } from './store.js';
+import { openPicker } from './picker.js';
+
+const DAYS = [...PROGRAM.days, WEIGH_IN];
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = (v) => (v == null ? '' : String(Math.round(v * 100) / 100));
+const todayISO = () => {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+};
+const niceDate = (iso) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const dayByKey = (k) => DAYS.find((d) => d.key === k);
+const dayName = (k) => dayByKey(k)?.name ?? k;
+
+const savedPerson = localStorage.getItem('ft.person');
+const state = {
+  person: PEOPLE.includes(savedPerson) ? savedPerson : PEOPLE[0],
+  tab: 'log',
+  workouts: [],
+  form: null,
+  openId: null,
+};
+let store;
+
+const viewLog = $('#view-log');
+const viewHistory = $('#view-history');
+
+/* ---------- helpers on logged data ---------- */
+
+// Exercise order for a day: program order first, then anything else that was logged.
+function exerciseOrder(dayKey, sets) {
+  const names = (dayByKey(dayKey)?.exercises ?? []).map((e) => e.name);
+  for (const s of sets) if (!names.includes(s.exercise)) names.push(s.exercise);
+  return names;
+}
+
+// Most recent sets for an exercise, before (or on) a date, ignoring one workout.
+function lastSets(exercise, date, excludeId) {
+  for (const w of state.workouts) {
+    if (w.id === excludeId || w.date > date) continue;
+    const s = w.sets.filter((x) => x.exercise === exercise).sort((a, b) => a.set_no - b.set_no);
+    if (s.length) return s;
+  }
+  return null;
+}
+
+function lastBodyWeight() {
+  return state.workouts.find((w) => w.body_weight_kg != null)?.body_weight_kg ?? null;
+}
+
+// Today's workout if there is one, otherwise the day after the last one in the rotation.
+function suggestedDay(date) {
+  const train = state.workouts.filter((w) => w.day_key !== WEIGH_IN.key);
+  const same = train.find((w) => w.date === date);
+  if (same) return same.day_key;
+  const prev = train.find((w) => w.date < date);
+  const i = PROGRAM.days.findIndex((d) => d.key === prev?.day_key);
+  return PROGRAM.days[(i + 1) % PROGRAM.days.length].key;
+}
+
+/* ---------- the log form ---------- */
+
+function buildForm(date, dayKey) {
+  const existing = state.workouts.find((w) => w.date === date && w.day_key === dayKey);
+  if (existing) return formFromWorkout(existing);
+  const day = dayByKey(dayKey);
+  return {
+    id: null,
+    date,
+    dayKey,
+    bodyWeight: null,
+    exercises: day.exercises.map((ex) => {
+      const last = lastSets(ex.name, date, null);
+      const sets = last
+        ? last.map((s) => ({ weight: s.weight_kg, reps: s.reps }))
+        : Array.from({ length: ex.sets }, () => ({ weight: null, reps: ex.reps }));
+      return { name: ex.name, target: `${ex.sets} × ${ex.reps}`, sets, skipped: false };
+    }),
+  };
+}
+
+function formFromWorkout(w) {
+  const day = dayByKey(w.day_key) ?? { exercises: [] };
+  return {
+    id: w.id,
+    date: w.date,
+    dayKey: w.day_key,
+    bodyWeight: w.body_weight_kg,
+    exercises: exerciseOrder(w.day_key, w.sets).map((name) => {
+      const def = day.exercises.find((e) => e.name === name);
+      const logged = w.sets.filter((s) => s.exercise === name).sort((a, b) => a.set_no - b.set_no);
+      const sets = logged.length
+        ? logged.map((s) => ({ weight: s.weight_kg, reps: s.reps }))
+        : Array.from({ length: def?.sets ?? 3 }, () => ({ weight: null, reps: def?.reps ?? null }));
+      return { name, target: def ? `${def.sets} × ${def.reps}` : '', sets, skipped: !logged.length };
+    }),
+  };
+}
+
+function renderLog() {
+  const f = state.form;
+  const isWeighIn = f.dayKey === WEIGH_IN.key;
+  const saveLabel = isWeighIn ? (f.id ? 'Update weigh-in' : 'Save weigh-in') : f.id ? 'Update workout' : 'Save workout';
+
+  let html = `
+    <div class="date-row">
+      <label for="date">Date</label>
+      <input type="date" id="date" value="${f.date}" max="${todayISO()}">
+    </div>
+    <div class="days" role="group" aria-label="Workout">
+      ${DAYS.map(
+        (d) => `<button type="button" class="day" data-act="day" data-key="${esc(d.key)}" aria-pressed="${d.key === f.dayKey}">
+          ${d.key === WEIGH_IN.key ? '' : `<b>${esc(d.key)}</b>`}<span>${esc(d.name)}</span></button>`
+      ).join('')}
+    </div>
+    ${f.id ? `<p class="editing">Already logged for ${niceDate(f.date)}. Changes update that entry.</p>` : ''}
+    <button type="button" class="bw" data-act="bw">
+      <span class="bw-label">Body weight</span>
+      ${f.bodyWeight != null ? `<span class="bw-val">${fmt(f.bodyWeight)}<small>kg</small></span>` : '<span class="bw-val empty">Add</span>'}
+    </button>`;
+
+  f.exercises.forEach((ex, i) => {
+    const last = lastSets(ex.name, f.date, f.id);
+    html += `
+      <section class="ex${ex.skipped ? ' skipped' : ''}">
+        <header><h2>${esc(ex.name)}</h2><span class="target">${esc(ex.target)}</span></header>
+        <p class="last">${
+          last
+            ? `Last time: ${last.map((s) => `${s.weight_kg == null ? '–' : fmt(s.weight_kg)} × ${s.reps ?? '–'}`).join(', ')}`
+            : 'First time logging this'
+        }</p>
+        <ol class="sets">
+          ${ex.sets
+            .map(
+              (s, j) => `<li>
+                <span class="n">${j + 1}</span>
+                <button type="button" class="cell${s.weight == null ? ' empty' : ''}" data-act="weight" data-i="${i}" data-j="${j}"
+                  aria-label="${esc(ex.name)} set ${j + 1} weight">${s.weight == null ? 'kg' : `${fmt(s.weight)}<small>kg</small>`}</button>
+                <span class="x" aria-hidden="true">×</span>
+                <button type="button" class="cell${s.reps == null ? ' empty' : ''}" data-act="reps" data-i="${i}" data-j="${j}"
+                  aria-label="${esc(ex.name)} set ${j + 1} reps">${s.reps == null ? 'reps' : `${s.reps}<small>reps</small>`}</button>
+              </li>`
+            )
+            .join('')}
+        </ol>
+        <div class="ex-foot">
+          <button type="button" class="pill" data-act="sets" data-i="${i}">${ex.sets.length} ${ex.sets.length === 1 ? 'set' : 'sets'}</button>
+          <button type="button" class="link" data-act="skip" data-i="${i}">${ex.skipped ? 'Include' : 'Skip today'}</button>
+        </div>
+      </section>`;
+  });
+
+  html += `<div class="save-bar"><button type="button" class="save" data-act="save">${saveLabel}</button></div>`;
+  viewLog.innerHTML = html;
+}
+
+viewLog.addEventListener('change', (e) => {
+  if (e.target.id !== 'date' || !e.target.value) return;
+  state.form = buildForm(e.target.value, state.form.dayKey);
+  renderLog();
+});
+
+viewLog.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const f = state.form;
+  const i = Number(b.dataset.i);
+  const j = Number(b.dataset.j);
+  const ex = f.exercises[i];
+
+  switch (b.dataset.act) {
+    case 'day':
+      state.form = buildForm(f.date, b.dataset.key);
+      renderLog();
+      break;
+
+    case 'bw': {
+      const r = await openPicker({
+        title: 'Body weight',
+        unit: 'kg',
+        min: 30,
+        max: 200,
+        step: 0.1,
+        decimals: 1,
+        value: f.bodyWeight,
+        start: lastBodyWeight() ?? 80,
+        allowClear: true,
+      });
+      if (r) {
+        f.bodyWeight = r.value;
+        renderLog();
+      }
+      break;
+    }
+
+    case 'weight': {
+      const prev = ex.sets.slice(0, j).reverse().find((s) => s.weight != null)?.weight;
+      const r = await openPicker({
+        title: `${ex.name}, set ${j + 1}`,
+        unit: 'kg',
+        min: 0,
+        max: 400,
+        step: 0.5,
+        decimals: 1,
+        value: ex.sets[j].weight,
+        start: prev ?? 20,
+      });
+      if (r) {
+        ex.sets[j].weight = r.value;
+        // Fill the following sets that have no weight yet.
+        for (let k = j + 1; k < ex.sets.length; k++) if (ex.sets[k].weight == null) ex.sets[k].weight = r.value;
+        renderLog();
+      }
+      break;
+    }
+
+    case 'reps': {
+      const r = await openPicker({
+        title: `${ex.name}, set ${j + 1}`,
+        unit: 'reps',
+        min: 0,
+        max: 100,
+        step: 1,
+        value: ex.sets[j].reps,
+        start: ex.sets[j - 1]?.reps ?? 8,
+      });
+      if (r) {
+        ex.sets[j].reps = r.value;
+        renderLog();
+      }
+      break;
+    }
+
+    case 'sets': {
+      const r = await openPicker({ title: `${ex.name}, number of sets`, unit: 'sets', min: 1, max: 12, step: 1, value: ex.sets.length });
+      if (r) {
+        const n = r.value;
+        while (ex.sets.length < n) ex.sets.push({ ...(ex.sets.at(-1) ?? { weight: null, reps: null }) });
+        ex.sets.length = n;
+        renderLog();
+      }
+      break;
+    }
+
+    case 'skip':
+      ex.skipped = !ex.skipped;
+      renderLog();
+      break;
+
+    case 'save':
+      await save(b);
+      break;
+  }
+});
+
+async function save(btn) {
+  const f = state.form;
+  const sets = [];
+  for (const ex of f.exercises) {
+    if (ex.skipped) continue;
+    ex.sets.forEach((s, j) => {
+      if (s.weight == null || s.reps == null) return;
+      sets.push({ exercise: ex.name, set_no: j + 1, weight_kg: s.weight, reps: s.reps });
+    });
+  }
+  if (!sets.length && f.bodyWeight == null) {
+    toast(f.dayKey === WEIGH_IN.key ? 'Add your body weight first.' : 'Add a weight to at least one set first.');
+    return;
+  }
+  btn.disabled = true;
+  const wasUpdate = Boolean(f.id);
+  try {
+    await store.saveWorkout(
+      { id: f.id, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight },
+      sets
+    );
+    await loadWorkouts();
+    state.form = buildForm(f.date, f.dayKey);
+    renderLog();
+    renderHistory();
+    const what = f.dayKey === WEIGH_IN.key ? 'Weigh-in' : 'Workout';
+    toast(`${what} ${wasUpdate ? 'updated' : 'saved'}`);
+  } catch (err) {
+    console.error(err);
+    btn.disabled = false;
+    toast(`Couldn't save: ${err.message}. Check your connection and try again.`);
+  }
+}
+
+/* ---------- history ---------- */
+
+function renderHistory() {
+  if (!state.workouts.length) {
+    viewHistory.innerHTML = `
+      <div class="empty-state">
+        <p>No workouts logged for ${esc(state.person)} yet.</p>
+        <button type="button" class="pill" data-act="go-log">Log a workout</button>
+      </div>`;
+    return;
+  }
+  viewHistory.innerHTML = `<ul class="hist">${state.workouts
+    .map((w) => {
+      const open = state.openId === w.id;
+      const exercises = exerciseOrder(w.day_key, w.sets).filter((n) => w.sets.some((s) => s.exercise === n));
+      return `<li class="h${open ? ' open' : ''}">
+        <button type="button" class="h-head" data-act="toggle" data-id="${w.id}" aria-expanded="${open}">
+          <span class="h-date">${niceDate(w.date)}</span>
+          <span class="h-day">${esc(dayName(w.day_key))}</span>
+          <span class="h-bw">${w.body_weight_kg != null ? `${fmt(w.body_weight_kg)} kg` : ''}</span>
+        </button>
+        ${
+          open
+            ? `<div class="h-body">
+              ${exercises
+                .map(
+                  (name) => `<div class="h-ex"><span class="h-name">${esc(name)}</span><span class="h-sets">${w.sets
+                    .filter((s) => s.exercise === name)
+                    .sort((a, b) => a.set_no - b.set_no)
+                    .map((s) => `<span>${s.weight_kg == null ? '–' : fmt(s.weight_kg)} × ${s.reps ?? '–'}</span>`)
+                    .join('')}</span></div>`
+                )
+                .join('')}
+              ${!exercises.length ? '<p class="h-none">Body weight only</p>' : ''}
+              <div class="h-actions">
+                <button type="button" class="pill" data-act="edit" data-id="${w.id}">Edit</button>
+                <button type="button" class="link danger" data-act="delete" data-id="${w.id}">Delete</button>
+              </div>
+            </div>`
+            : ''
+        }
+      </li>`;
+    })
+    .join('')}</ul>`;
+}
+
+viewHistory.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const w = state.workouts.find((x) => x.id === b.dataset.id);
+  switch (b.dataset.act) {
+    case 'go-log':
+      setTab('log');
+      break;
+    case 'toggle':
+      state.openId = state.openId === w.id ? null : w.id;
+      renderHistory();
+      break;
+    case 'edit':
+      state.form = formFromWorkout(w);
+      renderLog();
+      setTab('log');
+      break;
+    case 'delete':
+      if (!confirm(`Delete ${dayName(w.day_key)} from ${niceDate(w.date)}? This can't be undone.`)) return;
+      try {
+        await store.deleteWorkout(w.id);
+        await loadWorkouts();
+        if (state.form?.id === w.id) state.form = buildForm(state.form.date, state.form.dayKey);
+        renderAll();
+        toast('Workout deleted');
+      } catch (err) {
+        console.error(err);
+        toast(`Couldn't delete: ${err.message}`);
+      }
+      break;
+  }
+});
+
+/* ---------- shell ---------- */
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+async function loadWorkouts() {
+  state.workouts = await store.listWorkouts(state.person);
+}
+
+function renderPerson() {
+  document.body.dataset.slot = String(PEOPLE.indexOf(state.person));
+  document.querySelectorAll('.who button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.person === state.person)));
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  viewLog.hidden = tab !== 'log';
+  viewHistory.hidden = tab !== 'history';
+  document.querySelectorAll('.tabs button').forEach((b) => {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  window.scrollTo(0, 0);
+}
+
+function renderAll() {
+  renderPerson();
+  renderLog();
+  renderHistory();
+}
+
+async function switchPerson(person) {
+  if (person === state.person) return;
+  state.person = person;
+  state.openId = null;
+  localStorage.setItem('ft.person', person);
+  renderPerson();
+  await loadOrFail();
+}
+
+async function loadOrFail() {
+  try {
+    await loadWorkouts();
+    const today = todayISO();
+    state.form = buildForm(today, suggestedDay(today));
+    renderAll();
+  } catch (err) {
+    console.error(err);
+    viewLog.innerHTML = `<div class="empty-state"><p>Couldn't load workouts: ${esc(err.message)}</p>
+      <button type="button" class="pill" id="retry">Try again</button></div>`;
+    viewHistory.innerHTML = '';
+    $('#retry').addEventListener('click', loadOrFail);
+  }
+}
+
+function buildShell() {
+  $('.who').innerHTML = PEOPLE.map(
+    (p) => `<button type="button" role="radio" data-person="${esc(p)}" aria-checked="false">${esc(p)}</button>`
+  ).join('');
+  $('.who').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-person]');
+    if (b) switchPerson(b.dataset.person);
+  });
+  $('.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (b) setTab(b.dataset.tab);
+  });
+}
+
+buildShell();
+renderPerson();
+setTab('log');
+try {
+  store = await createStore();
+  if (store.kind === 'local') {
+    const m = $('#mode');
+    m.textContent = 'Saved on this device only. Connect Supabase to share logs.';
+    m.hidden = false;
+  }
+  await loadOrFail();
+} catch (err) {
+  console.error(err);
+  viewLog.innerHTML = `<div class="empty-state"><p>Couldn't connect to the database: ${esc(err.message)}</p></div>`;
+}
