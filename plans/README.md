@@ -20,7 +20,7 @@ self-contained and can be handed to any agent. Plans 001–004 are applied; 005 
 
 After applying plans, run `sh scripts/bump-version.sh` before committing so phones load the new files.
 
-## Not planned (missed opportunities from the audit)
+## Missed opportunities from the audit (built afterwards, together with per-exercise rings and tab and day transitions)
 
 - A small pop (from `scale(0.94)` and `opacity: 0` to full size, 200 ms `cubic-bezier(0.23, 1, 0.32, 1)`) when a "New best" chip first appears, only on first appearance.
 - A distinct "week complete" moment: the five week segments filling in order with a 40–60 ms stagger.

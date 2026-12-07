@@ -242,7 +242,7 @@ span.seg {
 }
 .ex header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
@@ -255,6 +255,58 @@ span.seg {
   font: italic 800 18px/1 var(--cond);
   color: var(--muted);
   white-space: nowrap;
+}
+.ex-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* Sets done in this exercise: the ring closes as sets are checked off. */
+.ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.ring > * {
+  grid-area: 1 / 1;
+}
+.ring-svg {
+  width: 32px;
+  height: 32px;
+  transform: rotate(-90deg);
+}
+.ring-track {
+  fill: transparent;
+  stroke: var(--line);
+  stroke-width: 3;
+  transition: fill 200ms var(--ease-out) 160ms;
+}
+.ring-fill {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 3;
+  transition: stroke-dashoffset 380ms var(--ease-out);
+}
+.ring b {
+  position: relative; /* above the rotated ring, which paints as a positioned layer */
+  font: italic 800 15px/1 var(--cond);
+  color: var(--muted);
+}
+.ring b svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+  color: #fff;
+}
+.ring.full .ring-track {
+  fill: var(--blue);
+}
+.ex.skipped .ring {
+  display: none;
 }
 .note,
 .last {
@@ -307,8 +359,16 @@ span.seg {
   color: var(--muted);
   font: italic 800 17px/1 var(--cond);
 }
-.check svg {
-  display: none;
+.check > * {
+  grid-area: 1 / 1;
+}
+.check span {
+  transition: opacity 120ms var(--ease-out);
+}
+.check svg path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 120ms var(--ease-out);
 }
 .check[aria-pressed='true'] {
   border-color: var(--blue);
@@ -316,10 +376,11 @@ span.seg {
   color: #fff;
 }
 .check[aria-pressed='true'] span {
-  display: none;
+  opacity: 0;
 }
-.check[aria-pressed='true'] svg {
-  display: block;
+.check[aria-pressed='true'] svg path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 260ms var(--ease-out) 60ms;
 }
 .x {
   text-align: center;
@@ -373,6 +434,20 @@ span.seg {
 .tabs button:active,
 .sheet-actions button:active {
   transform: scale(0.97);
+}
+/* Checking a set: the circle fills and the row dims, instead of switching in one frame. */
+.sets .check {
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color 200ms var(--ease-out),
+    border-color 200ms var(--ease-out),
+    color 200ms var(--ease-out);
+}
+.sets .cell {
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    background-color 200ms var(--ease-out),
+    color 200ms var(--ease-out);
 }
 .ex-foot {
   display: flex;
@@ -752,6 +827,9 @@ span.seg {
 .tabs button {
   appearance: none;
   position: relative;
+  transition:
+    transform var(--dur-press) var(--ease-out),
+    color 200ms var(--ease-out);
   background: none;
   border: 0;
   font: italic 800 19px/1 var(--cond);
@@ -760,13 +838,19 @@ span.seg {
 .tabs button[aria-current='page'] {
   color: var(--text);
 }
-.tabs button[aria-current='page']::before {
-  content: '';
+.tabs .tab-ink {
   position: absolute;
   top: -1px;
-  left: 32%;
-  right: 32%;
+  left: 0;
+  width: calc(100% / 3);
   height: 3px;
+  pointer-events: none;
+  transition: transform 320ms var(--ease-out);
+}
+.tabs .tab-ink::before {
+  content: '';
+  position: absolute;
+  inset: 0 32%;
   border-radius: 0 0 3px 3px;
   background: var(--blue);
 }
@@ -810,7 +894,8 @@ span.seg {
   .sheet {
     animation: sheet-fade 150ms var(--ease-out);
   }
-  .progress-bar i {
+  .progress-bar i,
+  .tabs .tab-ink {
     transition: none;
   }
 }

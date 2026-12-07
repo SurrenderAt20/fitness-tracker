@@ -34,7 +34,59 @@ const ICON_UP = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="tr
 const ICON_STAR =
   '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7 7.5.7-5.6 5 1.7 7.3L12 18.2 5.4 22l1.7-7.3-5.6-5L9 9z" fill="currentColor"/></svg>';
 const ICON_CHECK =
-  '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9.5l3.2 3L14 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9.5l3.2 3L14 5.5" pathLength="1" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/* ---------- motion: answers to taps, never on its own ---------- */
+
+const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Web Animations with the app's ease-out. With reduced motion, movement is
+// dropped and only opacity and colour changes are kept.
+function play(el, frames, opts = {}) {
+  if (!el?.animate) return null;
+  if (reduceMotion()) {
+    frames = frames
+      .map(({ transform, ...rest }) => rest)
+      .filter((f) => Object.keys(f).some((k) => k !== 'offset'));
+    if (frames.length < 2) return null;
+  }
+  return el.animate(frames, { duration: 240, easing: EASE, fill: 'backwards', ...opts });
+}
+
+// Content arriving: fades in from a short distance, optionally one item after another.
+function enter(els, { dx = 0, dy = 0, stagger = 0, duration = 260, max = 8 } = {}) {
+  [...els].forEach((el, k) =>
+    play(el, [{ opacity: 0, transform: `translate(${dx}px, ${dy}px)` }, { opacity: 1, transform: 'none' }], {
+      duration,
+      delay: Math.min(k, max) * stagger,
+    })
+  );
+}
+
+// A row opening: grows from 0 to its height. Height animates here because it
+// happens once per tap and the content below has to move with it.
+function expandIn(el) {
+  if (!el) return;
+  if (reduceMotion()) return play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+  el.style.overflow = 'hidden';
+  const a = el.animate([{ height: '0px', opacity: 0 }, { height: `${el.scrollHeight}px`, opacity: 1 }], {
+    duration: 280,
+    easing: EASE,
+  });
+  a.onfinish = a.oncancel = () => (el.style.overflow = '');
+  return a;
+}
+async function collapseOut(el) {
+  if (!el || reduceMotion()) return;
+  el.style.overflow = 'hidden';
+  const a = el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: '0px', opacity: 0 }], {
+    duration: 200,
+    easing: EASE,
+    fill: 'forwards',
+  });
+  await a.finished.catch(() => {});
+}
 
 /* ---------- exercise types: weight (kg × reps), reps (reps only), cardio (minutes) ---------- */
 
@@ -292,6 +344,97 @@ function setRow(ex, s, i, j) {
   </li>`;
 }
 
+// Sets checked off in one exercise, as a ring next to its name.
+const RING_C = 2 * Math.PI * 12;
+function ringHtml(ex) {
+  const total = ex.sets.length;
+  const done = ex.sets.filter((s) => s.done).length;
+  const full = total > 0 && done === total;
+  return `<span class="ring${full ? ' full' : ''}" role="img" aria-label="${done} of ${total} sets done">
+    <svg class="ring-svg" viewBox="0 0 32 32" aria-hidden="true">
+      <circle class="ring-track" cx="16" cy="16" r="12"/>
+      <circle class="ring-fill" cx="16" cy="16" r="12" stroke-dasharray="${RING_C.toFixed(2)}" style="stroke-dashoffset:${(RING_C * (1 - (total ? done / total : 0))).toFixed(2)}"/>
+    </svg>
+    <b>${full ? ICON_CHECK : done}</b></span>`;
+}
+
+function progressCounts() {
+  let total = 0;
+  let checked = 0;
+  for (const ex of state.form.exercises) {
+    if (ex.skipped) continue;
+    total += ex.sets.length;
+    checked += ex.sets.filter((s) => s.done).length;
+  }
+  return { total, checked };
+}
+
+// Checking a set changes only what it affects, so each change can be seen moving.
+function updateCheck(btn, ex, j) {
+  const s = ex.sets[j];
+  btn.setAttribute('aria-pressed', String(Boolean(s.done)));
+  btn.closest('li').classList.toggle('is-done', Boolean(s.done));
+  if (s.done) play(btn, [{ transform: 'scale(0.84)' }, { transform: 'scale(1.08)', offset: 0.55 }, { transform: 'scale(1)' }], { duration: 340 });
+
+  const section = btn.closest('.ex');
+  const ring = section.querySelector('.ring');
+  const total = ex.sets.length;
+  const done = ex.sets.filter((x) => x.done).length;
+  const full = done === total;
+  const wasFull = ring.classList.contains('full');
+  ring.setAttribute('aria-label', `${done} of ${total} sets done`);
+  ring.querySelector('.ring-fill').style.strokeDashoffset = (RING_C * (1 - done / total)).toFixed(2);
+  ring.classList.toggle('full', full);
+  ring.querySelector('b').innerHTML = full ? ICON_CHECK : String(done);
+  if (full && !wasFull) {
+    // The exercise is done: the ring closes, then pops, and the name lights up briefly.
+    play(ring, [{ transform: 'scale(1)' }, { transform: 'scale(1.22)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 420, delay: 180 });
+    play(section.querySelector('h2'), [{ color: '#8fb3ff' }, { color: '#f4f4f2' }], { duration: 900, delay: 180 });
+  }
+
+  const { total: all, checked } = progressCounts();
+  const bar = viewLog.querySelector('.progress-bar i');
+  if (bar) {
+    bar.dataset.ratio = String(all ? checked / all : 0);
+    bar.style.transform = `scaleX(${all ? checked / all : 0})`;
+  }
+  const label = viewLog.querySelector('.progress span');
+  if (label) label.textContent = `${checked} of ${all} sets done`;
+}
+
+// "New best" and other gain chips pop in the first time they appear for a form,
+// not when the form is opened with them already earned.
+let chipMemo = { form: null, keys: new Set() };
+function popNewChips() {
+  const chips = [...viewLog.querySelectorAll('.gain')];
+  const keyOf = (c) => `${c.closest('.ex')?.dataset.i}|${c.textContent}`;
+  if (chipMemo.form !== state.form) {
+    chipMemo = { form: state.form, keys: new Set(chips.map(keyOf)) };
+    return;
+  }
+  for (const c of chips) {
+    const k = keyOf(c);
+    if (chipMemo.keys.has(k)) continue;
+    chipMemo.keys.add(k);
+    const best = c.classList.contains('best');
+    play(
+      c,
+      best
+        ? [{ opacity: 0, transform: 'scale(0.9)' }, { opacity: 1, transform: 'scale(1.06)', offset: 0.6 }, { opacity: 1, transform: 'scale(1)' }]
+        : [{ opacity: 0, transform: 'scale(0.94)' }, { opacity: 1, transform: 'scale(1)' }],
+      { duration: best ? 380 : 220 }
+    );
+  }
+}
+
+// Switching day or date: the headline comes in from the side of the new day,
+// the exercises follow from below.
+function dayEnter(dir) {
+  enter(viewLog.querySelectorAll('.headline span'), { dx: dir * 28, stagger: 50, duration: 300 });
+  enter(viewLog.querySelectorAll('.editing, .bw-row, .ex'), { dy: 12, stagger: 35, max: 5 });
+  play(viewLog.querySelector('.seg[aria-pressed="true"]'), [{ transform: 'scale(0.9)' }, { transform: 'scale(1)' }], { duration: 260 });
+}
+
 function renderLog() {
   const f = state.form;
   const day = dayByKey(f.dayKey);
@@ -335,8 +478,8 @@ function renderLog() {
     }
     const last = lastSets(ex.name, f.date, f.id, ex.type === 'cardio' ? f.dayKey : null);
     html += `
-      <section class="ex${ex.skipped ? ' skipped' : ''}">
-        <header><h2>${esc(ex.name)}</h2><span class="target">${esc(ex.target)}</span></header>
+      <section class="ex${ex.skipped ? ' skipped' : ''}" data-i="${i}">
+        <header><h2>${esc(ex.name)}</h2><span class="ex-meta"><span class="target">${esc(ex.target)}</span>${ringHtml(ex)}</span></header>
         ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
         <p class="last">${
           last ? `Last time: ${last.map((s) => setText(ex.type, s.weight_kg, s.reps)).join(', ')}` : 'First time logging this'
@@ -370,6 +513,7 @@ function renderLog() {
     bar.getBoundingClientRect(); // commit the old scale so the change transitions
     bar.style.transform = `scaleX(${ratio})`;
   }
+  popNewChips();
 }
 
 // Mark the form as changed by hand so it is kept as a draft until saved.
@@ -380,8 +524,10 @@ function touch() {
 
 viewLog.addEventListener('change', (e) => {
   if (e.target.id !== 'date' || !e.target.value) return;
+  const dir = Math.sign(dateOf(e.target.value) - dateOf(state.form.date));
   state.form = buildForm(e.target.value, state.form.dayKey);
   renderLog();
+  dayEnter(dir);
 });
 
 viewLog.addEventListener('click', async (e) => {
@@ -401,10 +547,15 @@ viewLog.addEventListener('click', async (e) => {
   const ex = f.exercises[i];
 
   switch (b.dataset.act) {
-    case 'day':
+    case 'day': {
+      if (b.dataset.key === f.dayKey) break;
+      const order = DAYS.map((d) => d.key);
+      const dir = Math.sign(order.indexOf(b.dataset.key) - order.indexOf(f.dayKey));
       state.form = buildForm(f.date, b.dataset.key);
       renderLog();
+      dayEnter(dir);
       break;
+    }
 
     case 'bw': {
       const r = await openPicker({
@@ -470,7 +621,7 @@ viewLog.addEventListener('click', async (e) => {
     case 'check':
       ex.sets[j].done = !ex.sets[j].done;
       touch();
-      renderLog();
+      updateCheck(b, ex, j);
       break;
 
     case 'sets': {
@@ -497,6 +648,22 @@ viewLog.addEventListener('click', async (e) => {
   }
 });
 
+// A session saved: its segment fills in. A full week: all five fill in order.
+function celebrateWeek(keys) {
+  keys.forEach((key, k) => {
+    const seg = viewLog.querySelector(`.week .seg[data-key="${key}"]`);
+    play(
+      seg,
+      [
+        { backgroundColor: '#22272e', color: '#7d858f', transform: 'scale(0.9)' },
+        { backgroundColor: '#3d7bff', color: '#ffffff', transform: 'scale(1.1)', offset: 0.5 },
+        { backgroundColor: '#3d7bff', color: '#ffffff', transform: 'scale(1)' },
+      ],
+      { duration: 460, delay: 120 + k * 60 }
+    );
+  });
+}
+
 async function save(btn) {
   const f = state.form;
   const sets = [];
@@ -513,7 +680,7 @@ async function save(btn) {
   }
   btn.disabled = true;
   const wasUpdate = Boolean(f.id);
-  const weekBefore = doneInWeek(f.date).size;
+  const weekBefore = new Set(doneInWeek(f.date));
   try {
     await store.saveWorkout(
       { id: f.id, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight },
@@ -524,7 +691,9 @@ async function save(btn) {
     state.form = buildForm(f.date, f.dayKey);
     renderAll();
     const weekNow = doneInWeek(f.date);
-    if (weekBefore < PROGRAM_KEYS.length && isFullWeek(weekNow)) {
+    const fullNow = !isFullWeek(weekBefore) && isFullWeek(weekNow);
+    celebrateWeek(fullNow ? PROGRAM_KEYS : [...weekNow].filter((k) => !weekBefore.has(k)));
+    if (fullNow) {
       const { streak } = streakInfo().full;
       toast(`Week complete. ${streak} full ${streak === 1 ? 'week' : 'weeks'} in a row`);
     } else {
@@ -591,10 +760,14 @@ viewHistory.addEventListener('click', async (e) => {
     case 'go-log':
       setTab('log');
       break;
-    case 'toggle':
-      state.openId = state.openId === w.id ? null : w.id;
+    case 'toggle': {
+      const closing = state.openId === w.id;
+      if (closing) await collapseOut(b.parentElement.querySelector('.h-body'));
+      state.openId = closing ? null : w.id;
       renderHistory();
+      if (!closing) expandIn(viewHistory.querySelector('.h.open .h-body'));
       break;
+    }
     case 'edit':
       state.form = formFromWorkout(w);
       renderLog();
@@ -650,9 +823,9 @@ function lineChart(points, unit, label) {
     ${
       single
         ? `<text class="chart-value" x="${lx.toFixed(1)}" y="${(ly - 14).toFixed(1)}" text-anchor="middle">${fmt(points[0].y)} ${esc(unit)}</text>`
-        : `<path d="${area}" fill="var(--blue)" opacity="0.12"/>
-    <path d="${line}" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${xy.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--blue)"/>`).join('')}`
+        : `<path class="chart-area" d="${area}" fill="var(--blue)" opacity="0.12"/>
+    <path class="chart-line" d="${line}" pathLength="1" stroke-dasharray="1" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${xy.map(([x, y]) => `<circle class="chart-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--blue)"/>`).join('')}`
     }
     <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="5" fill="var(--blue)" stroke="var(--text)" stroke-width="2"/>
     ${
@@ -895,12 +1068,23 @@ function renderStats() {
   viewStats.innerHTML = html;
 }
 
-viewStats.addEventListener('click', (e) => {
+viewStats.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act="stat"]');
   if (!b) return;
   const open = b.getAttribute('aria-expanded') === 'true';
+  if (open) await collapseOut(b.parentElement.querySelector('.xs-body'));
   state.statOpen = open ? null : b.dataset.name;
   renderStats();
+  if (open) return;
+  const body = viewStats.querySelector('.xs-head[aria-expanded="true"] + .xs-body');
+  expandIn(body);
+  // The curve draws itself from the first session to the latest.
+  const line = body?.querySelector('.chart-line');
+  if (line && !reduceMotion()) {
+    line.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 700, delay: 80, easing: EASE, fill: 'backwards' });
+    enter(body.querySelectorAll('.chart-dot'), { duration: 400, stagger: 30 });
+    play(body.querySelector('.chart-area'), [{ opacity: 0 }, { opacity: 0.12 }], { duration: 600, delay: 200 });
+  }
 });
 
 /* ---------- shell ---------- */
@@ -922,7 +1106,11 @@ function renderPerson() {
   document.querySelectorAll('.who button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.person === state.person)));
 }
 
+const TABS = ['log', 'history', 'stats'];
+const viewOf = (tab) => ({ log: viewLog, history: viewHistory, stats: viewStats })[tab];
+
 function setTab(tab) {
+  const prev = state.tab;
   state.tab = tab;
   viewLog.hidden = tab !== 'log';
   viewHistory.hidden = tab !== 'history';
@@ -931,7 +1119,14 @@ function setTab(tab) {
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
+  const ink = $('.tab-ink');
+  if (ink) ink.style.transform = `translateX(${TABS.indexOf(tab) * 100}%)`;
   window.scrollTo(0, 0);
+  // The new section slides in from the side of the tab that was tapped.
+  if (prev && prev !== tab) {
+    const dir = Math.sign(TABS.indexOf(tab) - TABS.indexOf(prev));
+    enter([viewOf(tab)], { dx: dir * 24, duration: 280 });
+  }
 }
 
 function renderAll() {
@@ -975,6 +1170,7 @@ function buildShell() {
     const b = e.target.closest('[data-person]');
     if (b) switchPerson(b.dataset.person);
   });
+  $('.tabs').insertAdjacentHTML('beforeend', '<i class="tab-ink" aria-hidden="true"></i>');
   $('.tabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab]');
     if (b) setTab(b.dataset.tab);
