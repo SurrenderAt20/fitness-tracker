@@ -1,7 +1,11 @@
-import { PROGRAM, WEIGH_IN } from './program.js';
-import { PEOPLE } from './config.js';
-import { createStore } from './store.js';
-import { openPicker } from './picker.js';
+// Load sibling files with the same version stamp as this one (see index.html),
+// so an update is never mixed with old cached files.
+const V = new URL(import.meta.url).search;
+const { PROGRAM, WEIGH_IN } = await import(`./program.js${V}`);
+const config = await import(`./config.js${V}`);
+const { createStore } = await import(`./store.js${V}`);
+const { openPicker } = await import(`./picker.js${V}`);
+const { PEOPLE } = config;
 
 const DAYS = [...PROGRAM.days, WEIGH_IN];
 const $ = (s, el = document) => el.querySelector(s);
@@ -485,7 +489,7 @@ buildShell();
 renderPerson();
 setTab('log');
 try {
-  store = await createStore();
+  store = await createStore(config);
   if (store.kind === 'local') {
     const m = $('#mode');
     m.textContent = 'Saved on this device only. Connect Supabase to share logs.';

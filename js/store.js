@@ -1,10 +1,8 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-
 // A store has: kind, listWorkouts(person), saveWorkout(workout, sets) → id, deleteWorkout(id).
 // A workout is { id, person, date, day_key, body_weight_kg, created_at, sets: [...] }
 // and a set is { exercise, set_no, weight_kg, reps }.
 
-export async function createStore() {
+export async function createStore({ SUPABASE_URL, SUPABASE_ANON_KEY }) {
   if (SUPABASE_URL && SUPABASE_ANON_KEY) {
     const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
     return supabaseStore(createClient(SUPABASE_URL, SUPABASE_ANON_KEY));
