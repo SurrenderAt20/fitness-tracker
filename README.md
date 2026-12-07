@@ -12,14 +12,31 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 - `supabase/schema.sql`: the database tables
 - `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 - `supabase/checkin-location.sql`: how far the check-in was from the nearest PureGym, and which one
+- `supabase/pints.sql`: which race's Guinness has been paid, with the photo of the pint
+- `supabase/push.sql` and `supabase/functions/notify/index.ts`: notifications (see below)
+- `sw.js`, `manifest.webmanifest`, `icon-*.png`: lets the app open without a connection and be added to the home screen
+- `js/race.js`: the race rules (first to 10 sessions)
+
+Workouts saved without a connection wait on the phone (an "outbox") and upload by themselves when the connection is back.
 
 ## Connect Supabase
 
 1. Create a free project at supabase.com.
-2. In the project, open **SQL Editor**, paste `supabase/schema.sql` and run it. Then do the same with `supabase/checkin-photos.sql` and `supabase/checkin-location.sql`.
+2. In the project, open **SQL Editor**, paste `supabase/schema.sql` and run it. Then do the same with `supabase/checkin-photos.sql`, `supabase/checkin-location.sql` and `supabase/pints.sql`.
 3. Open **Project Settings → API** and copy the Project URL and the anon (publishable) key into `js/config.js`.
 
 Without these values, the app saves logs in the browser on the current device only.
+
+## Notifications
+
+Each phone turns notifications on in the Race tab. On iPhone, the app must first be added to the home screen (Safari → Share → Add to Home Screen) and opened from there. Notifications go out when the other person saves a session, and as a nudge after 3 days without one.
+
+One-time setup in Supabase:
+
+1. **Edge Functions → Deploy a new function → Via editor.** Name it `notify`, paste `supabase/functions/notify/index.ts`, and deploy.
+2. In the function's **Details** settings, turn off **Verify JWT** (the database calls it without a login). The function only sends what hasn't been sent, so this is safe.
+3. **Edge Functions → Secrets:** add `VAPID_PRIVATE_KEY` with the private key. The key pair was made on the developer's machine; the private half is in `supabase/.secrets/vapid-private-key.txt`, which is not in git. The public half is in `js/config.js` and in the function.
+4. **SQL Editor:** run `supabase/push.sql`.
 
 The app has no login. Anyone who has the page address can read and add logs.
 

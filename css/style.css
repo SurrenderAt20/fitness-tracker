@@ -1626,3 +1626,152 @@ span.seg {
   font: italic 800 20px/1 var(--cond);
   text-transform: uppercase;
 }
+
+/* ---------- Offline: a workout that waits in the outbox ---------- */
+.h-wait {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(255 184 77 / 0.14);
+  color: #ffc46b;
+  font: 600 11px/1.2 var(--sans);
+}
+
+/* ---------- Pints owed and paid ---------- */
+.race-won .pint {
+  align-self: flex-start;
+}
+.pint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 10px;
+}
+.pint-actions .pill {
+  background: var(--team);
+  color: #fff;
+}
+.race-results li {
+  grid-template-columns: 62px 1fr auto auto;
+  row-gap: 4px;
+}
+.pint-status {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+  font-size: 13px;
+}
+.pint-status .paid {
+  color: var(--team-text);
+}
+.pint-status .owed {
+  color: #ffc46b;
+}
+.pint-status .link {
+  min-height: 32px;
+  font-size: 13px;
+}
+.pint-status img {
+  flex-basis: 100%;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 6px;
+  border-radius: 12px;
+}
+
+/* ---------- Records: best lifts side by side ---------- */
+.rec-toggle {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+}
+.rec-toggle button {
+  appearance: none;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: 600 13px var(--sans);
+  transition:
+    background-color 200ms var(--ease-out),
+    color 200ms var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.rec-toggle button:active {
+  transform: scale(0.97);
+}
+.rec-toggle button[aria-pressed='true'] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.rec-head,
+.rec-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px 92px;
+  gap: 8px;
+  align-items: center;
+}
+.rec-head {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  font: italic 700 16px/1 var(--cond);
+  text-transform: uppercase;
+  text-align: right;
+}
+.rec-head .t-blue,
+.rec-head .t-red {
+  color: var(--team-text);
+}
+.rec-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rec-list li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rec-name {
+  font-size: 14px;
+  line-height: 1.25;
+}
+.rec-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: right;
+}
+.rec-cell b {
+  font: italic 800 19px/1 var(--cond);
+  white-space: nowrap;
+}
+.rec-cell b small {
+  color: var(--muted);
+  font: 500 11px var(--sans);
+}
+.rec-cell time {
+  color: var(--muted);
+  font-size: 11px;
+}
+.rec-cell.win {
+  background: var(--team-soft);
+}
+.rec-cell.win b {
+  color: var(--team-text);
+}
+
+/* ---------- Notifications ---------- */
+.push-box .chart-note b {
+  color: var(--text);
+}

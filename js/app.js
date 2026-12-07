@@ -3,7 +3,7 @@
 const V = new URL(import.meta.url).search;
 const { PROGRAM, WEIGH_IN } = await import(`./program.js${V}`);
 const config = await import(`./config.js${V}`);
-const { createStore } = await import(`./store.js${V}`);
+const { createStore, newId } = await import(`./store.js${V}`);
 const { openPicker } = await import(`./picker.js${V}`);
 const { takePhoto } = await import(`./camera.js${V}`);
 const { PUREGYM_DK } = await import(`./puregym.js${V}`);
@@ -337,6 +337,8 @@ function formFromWorkout(w) {
     dayKey: w.day_key,
     bodyWeight: w.body_weight_kg,
     photoPath: w.photo_path ?? null,
+    // A workout still waiting in the outbox keeps its photo on the phone.
+    photoData: w.pendingPhoto ?? undefined,
     checkinDist: w.checkin_distance_m ?? null,
     checkinGym: w.checkin_gym ?? null,
     exercises: exerciseOrder(w.day_key, w.sets).map((name) => {
@@ -860,25 +862,40 @@ async function save(btn) {
     return;
   }
   btn.disabled = true;
-  const wasUpdate = Boolean(f.id);
+  const wasUpdate = Boolean(f.id) && !state.workouts.find((w) => w.id === f.id)?.pending;
   const weekBefore = new Set(doneInWeek(f.date));
-  try {
-    // A new check-in photo is uploaded first; a retry after a failed save reuses it.
-    const oldPhoto = f.photoPath;
-    if (f.photoData && !f.photoUploaded) f.photoUploaded = await store.uploadPhoto(state.person, f.photoData);
-    const row = { id: f.id, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight };
-    if (f.photoUploaded) {
-      row.photo_path = f.photoUploaded;
-      // Sent when known, or to clear an old photo's distance.
-      if (f.checkinDist != null || f.photoPath) {
-        row.checkin_distance_m = f.checkinDist ?? null;
-        row.checkin_gym = f.checkinGym ?? null;
-      }
+  // A new workout gets its id here, so a save that is retried later never adds a second copy.
+  f.newId ||= newId();
+  const row = { id: f.id || f.newId, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight };
+  if (f.photoData) {
+    if (f.photoUploaded) row.photo_path = f.photoUploaded;
+    // Sent when known, or to clear an old photo's distance.
+    if (f.checkinDist != null || f.photoPath) {
+      row.checkin_distance_m = f.checkinDist ?? null;
+      row.checkin_gym = f.checkinGym ?? null;
     }
-    await store.saveWorkout(row, sets);
-    if (f.photoUploaded && oldPhoto && oldPhoto !== f.photoUploaded) store.deletePhoto(oldPhoto).catch(() => {});
+  }
+  const entry = {
+    row,
+    sets,
+    photoData: f.photoData && !f.photoUploaded ? f.photoData : null,
+    oldPhoto: f.photoData && f.photoPath ? f.photoPath : null,
+    queuedAt: new Date().toISOString(),
+  };
+  let queued = false;
+  try {
+    try {
+      // On a weak connection, stop waiting after 15 s and keep the save on the phone instead.
+      await Promise.race([sendEntry(entry), new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 15000))]);
+    } catch (err) {
+      // A retry reuses a photo that already went up.
+      if (entry.row.photo_path) f.photoUploaded = entry.row.photo_path;
+      if (!isOffline(err)) throw err;
+      queueEntry(entry);
+      queued = true;
+    }
     clearDraft(f);
-    await loadWorkouts();
+    await loadWorkouts({ offline: queued });
     state.form = buildForm(f.date, f.dayKey);
     renderAll();
     const weekNow = doneInWeek(f.date);
@@ -887,6 +904,8 @@ async function save(btn) {
     if (fullNow) {
       const { streak } = streakInfo().full;
       toast(`Week complete. ${streak} full ${streak === 1 ? 'week' : 'weeks'} in a row`);
+    } else if (queued) {
+      toast(`No connection. ${f.dayKey === WEIGH_IN.key ? 'Weigh-in' : 'Workout'} saved on this phone; it uploads by itself when you're back online.`);
     } else {
       toast(`${f.dayKey === WEIGH_IN.key ? 'Weigh-in' : 'Workout'} ${wasUpdate ? 'updated' : 'saved'}`);
     }
@@ -916,7 +935,7 @@ function renderHistory() {
         <button type="button" class="h-head" data-act="toggle" data-id="${w.id}" aria-expanded="${open}">
           <span class="h-date">${niceDate(w.date)}</span>
           <span class="h-day">${esc(dayName(w.day_key))}</span>
-          <span class="h-bw">${w.photo_path ? `<span class="h-cam" aria-label="Check-in photo">${ICON_CAMERA}</span>` : ''}${w.body_weight_kg != null ? `${fmt(w.body_weight_kg)} kg` : ''}</span>
+          <span class="h-bw">${w.pending ? '<span class="h-wait">Not uploaded</span>' : ''}${w.photo_path || w.pendingPhoto ? `<span class="h-cam" aria-label="Check-in photo">${ICON_CAMERA}</span>` : ''}${w.body_weight_kg != null ? `${fmt(w.body_weight_kg)} kg` : ''}</span>
         </button>
         ${
           open
@@ -930,8 +949,9 @@ function renderHistory() {
                     .join('')}</span></div>`
                 )
                 .join('')}
-              ${!exercises.length ? `<p class="h-none">${w.photo_path ? 'Check-in photo, no sets logged' : 'Body weight only'}</p>` : ''}
-              ${w.photo_path ? `<img class="h-photo" src="${esc(store.photoUrl(w.photo_path))}" alt="Gym check-in photo, ${esc(niceDate(w.date))}" loading="lazy">` : ''}
+              ${w.pending ? `<p class="h-none">Saved on this phone while offline. It uploads by itself when there's a connection.</p>` : ''}
+              ${!exercises.length ? `<p class="h-none">${w.photo_path || w.pendingPhoto ? 'Check-in photo, no sets logged' : 'Body weight only'}</p>` : ''}
+              ${w.photo_path || w.pendingPhoto ? `<img class="h-photo" src="${esc(w.pendingPhoto ?? store.photoUrl(w.photo_path))}" alt="Gym check-in photo, ${esc(niceDate(w.date))}" loading="lazy">` : ''}
               ${w.photo_path ? placeLine(w.checkin_distance_m ?? null, w.checkin_gym) : ''}
               <div class="h-actions">
                 <button type="button" class="pill" data-act="edit" data-id="${w.id}">Edit</button>
@@ -969,7 +989,15 @@ viewHistory.addEventListener('click', async (e) => {
     case 'delete':
       if (!confirm(`Delete ${dayName(w.day_key)} from ${niceDate(w.date)}? This can't be undone.`)) return;
       try {
-        await store.deleteWorkout(w.id);
+        if (w.pending) {
+          // Drop it from the outbox; if it was an edit of an uploaded workout, that one goes too.
+          writeOutbox(readOutbox().filter((x) => x.row.id !== w.id));
+          await store.deleteWorkout(w.id).catch((err) => {
+            if (!isOffline(err)) throw err;
+          });
+        } else {
+          await store.deleteWorkout(w.id);
+        }
         if (w.photo_path) store.deletePhoto(w.photo_path).catch(() => {});
         await loadWorkouts();
         if (state.form?.id === w.id) state.form = buildForm(state.form.date, state.form.dayKey);
@@ -1462,11 +1490,11 @@ const firstName = (p) => p.split(' ')[0];
 const other = (p) => PEOPLE.find((x) => x !== p) ?? '';
 
 function renderRace() {
-  if (!state.raceEntries) {
+  if (!state.everyone) {
     viewRace.innerHTML = `<p class="chart-empty">Couldn't load the race. Check your connection and reopen the app.</p>`;
     return;
   }
-  const races = runRaces(state.raceEntries, PEOPLE, PROGRAM_KEYS);
+  const races = runRaces(state.everyone, PEOPLE, PROGRAM_KEYS);
   const cur = races.at(-1);
   const past = races.slice(0, -1).reverse();
   const goal = RACE.goal;
@@ -1494,16 +1522,24 @@ function renderRace() {
     </div>`;
   };
 
-  const lastWin = past[0];
-  let html = '';
-  if (lastWin) {
-    const loser = other(lastWin.winner);
-    html += `<section class="race-won t-${teamOf(lastWin.winner)}">
+  // Pints still owed: every won race without a matching payment, newest first.
+  const paidFor = (r) => (state.pints ?? []).find((x) => x.race_no === r.no && x.winner === r.winner);
+  const owed = past.filter((r) => !paidFor(r));
+  let html = owed
+    .map((r) => {
+      const loser = other(r.winner);
+      const w = firstName(r.winner);
+      return `<section class="race-won t-${teamOf(r.winner)}">
       ${PINT}
-      <div><p class="race-won-title">${esc(lastWin.winner)} won race ${lastWin.no}, ${lastWin.counts[lastWin.winner]}–${lastWin.counts[loser]}</p>
-      <p>${esc(loser)} owes ${esc(firstName(lastWin.winner))} a Guinness, at a bar ${esc(firstName(lastWin.winner))} picks.</p></div>
+      <div><p class="race-won-title">${esc(loser)} owes ${esc(w)} a Guinness</p>
+      <p>${esc(w)} won race ${r.no}, ${r.counts[r.winner]}–${r.counts[loser]}, on ${niceDate(r.wonAt.slice(0, 10))}. ${esc(w)} picks the bar.</p>
+      <div class="pint-actions">
+        <button type="button" class="pill" data-act="pint-photo" data-no="${r.no}">Paid: photo of the pint</button>
+        <button type="button" class="link" data-act="pint-paid" data-no="${r.no}">Paid, no photo</button>
+      </div></div>
     </section>`;
-  }
+    })
+    .join('');
   html += `
     <section class="race">
       <p class="race-no">Race ${cur.no}, counting since ${niceDate(cur.start)}</p>
@@ -1531,20 +1567,286 @@ function renderRace() {
       : `<p class="chart-empty">Save a session on the Log tab to score the first point.</p>`
   }</section>`;
 
+  html += recordsHtml();
+
   if (past.length) {
     const wins = Object.fromEntries(PEOPLE.map((p) => [p, past.filter((r) => r.winner === p).length]));
+    const owes = Object.fromEntries(PEOPLE.map((p) => [p, owed.filter((r) => other(r.winner) === p).length]));
     html += `<section class="stat-block"><h2>Results</h2>
-      <p class="chart-note">Pints won: ${PEOPLE.map((p) => `${esc(p)} ${wins[p]}`).join(', ')}.</p>
+      <p class="chart-note">Pints won: ${PEOPLE.map((p) => `${esc(p)} ${wins[p]}`).join(', ')}. Still owed: ${PEOPLE.map(
+        (p) => `${esc(p)} ${owes[p]}`
+      ).join(', ')}.</p>
       <ul class="race-results">${past
-        .map(
-          (r) => `<li class="t-${teamOf(r.winner)}"><span>Race ${r.no}</span><b>${esc(r.winner)}</b><span>${r.counts[r.winner]}–${
+        .map((r) => {
+          const pay = paidFor(r);
+          return `<li class="t-${teamOf(r.winner)}"><span>Race ${r.no}</span><b>${esc(r.winner)}</b><span>${r.counts[r.winner]}–${
             r.counts[other(r.winner)]
-          }</span><time>${niceDate(r.wonAt.slice(0, 10))}</time></li>`
-        )
+          }</span><time>${niceDate(r.wonAt.slice(0, 10))}</time>
+          <div class="pint-status">${
+            pay
+              ? `<span class="paid">Paid ${niceDate(pay.paid_at.slice(0, 10))}</span><button type="button" class="link" data-act="pint-undo" data-no="${r.no}">Undo</button>${
+                  pay.photo_path
+                    ? `<img src="${esc(store.photoUrl(pay.photo_path))}" alt="The pint for race ${r.no}" loading="lazy">`
+                    : ''
+                }`
+              : `<span class="owed">${esc(other(r.winner))} still owes the pint</span>`
+          }</div></li>`;
+        })
         .join('')}</ul></section>`;
   }
+  html += `<section class="stat-block push-box" aria-live="polite"><h2>Notifications</h2><div class="push-body"></div></section>`;
   viewRace.innerHTML = html;
+  updatePushBox();
 }
+
+/* ---------- records: both people's best lifts side by side ---------- */
+
+// Every exercise in the program that has a weight or reps, in program order.
+const RECORD_EXERCISES = [
+  ...new Map(
+    PROGRAM.days.flatMap((d) => d.exercises).filter((e) => e.type !== 'cardio').map((e) => [e.name, e])
+  ).values(),
+];
+
+// Body weight on a date: the weigh-in on or before it, else the first one after.
+function bodyWeightOn(person, date) {
+  const list = state.everyone.filter((w) => w.person === person && w.body_weight_kg != null).sort((a, b) => a.date.localeCompare(b.date));
+  let bw = null;
+  for (const w of list) {
+    if (w.date <= date || bw == null) bw = w.body_weight_kg;
+    if (w.date > date) break;
+  }
+  return bw;
+}
+
+function bestSet(person, name, type) {
+  let best = null;
+  for (const w of state.everyone) {
+    if (w.person !== person) continue;
+    for (const st of w.sets) {
+      if (st.exercise !== name || st.reps == null) continue;
+      if (type === 'weight' && st.weight_kg == null) continue;
+      const better =
+        !best ||
+        (type === 'weight'
+          ? st.weight_kg > best.weight || (st.weight_kg === best.weight && st.reps > best.reps)
+          : st.reps > best.reps);
+      if (better) best = { weight: st.weight_kg, reps: st.reps, date: w.date };
+    }
+  }
+  return best;
+}
+
+function recordsHtml() {
+  const rel = state.recMode === 'bw';
+  const rows = [];
+  const lead = Object.fromEntries(PEOPLE.map((p) => [p, 0]));
+  for (const ex of RECORD_EXERCISES) {
+    const type = ex.type ?? 'weight';
+    const cells = PEOPLE.map((p) => {
+      const b = bestSet(p, ex.name, type);
+      if (!b) return { p, b, score: null };
+      const bw = type === 'weight' && rel ? bodyWeightOn(p, b.date) : null;
+      const score = type === 'reps' ? b.reps : rel ? (bw ? b.weight / bw : null) : b.weight + b.reps / 1000;
+      return { p, b, bw, score };
+    });
+    if (cells.every((c) => !c.b)) continue;
+    const top = Math.max(...cells.map((c) => c.score ?? -1));
+    const leaders = cells.filter((c) => c.score != null && c.score === top);
+    if (leaders.length === 1) lead[leaders[0].p]++;
+    rows.push(`<li>
+      <span class="rec-name">${esc(ex.name)}</span>
+      ${cells
+        .map((c) => {
+          const win = leaders.length === 1 && leaders[0] === c;
+          let main = '–';
+          let sub = '';
+          if (c.b) {
+            sub = shortDate(c.b.date);
+            if (type === 'reps') main = `${c.b.reps} reps`;
+            else if (!rel) main = `${fmt(c.b.weight)} kg <small>× ${c.b.reps}</small>`;
+            else if (c.bw) main = `${(c.b.weight / c.bw).toFixed(2)} <small>× BW</small>`;
+            else {
+              main = `${fmt(c.b.weight)} kg`;
+              sub = 'No weigh-in yet';
+            }
+          }
+          return `<span class="rec-cell t-${teamOf(c.p)}${win ? ' win' : ''}"><b>${main}</b><time>${sub}</time></span>`;
+        })
+        .join('')}
+    </li>`);
+  }
+  const [a, b] = PEOPLE;
+  const summary = rows.length
+    ? lead[a] === lead[b]
+      ? `Level on records, ${lead[a]} each.`
+      : `${esc(lead[a] > lead[b] ? a : b)} holds ${Math.max(lead[a], lead[b])} of the records, ${esc(lead[a] > lead[b] ? b : a)} ${Math.min(lead[a], lead[b])}.`
+    : '';
+  return `<section class="stat-block records">
+    <h2>Records</h2>
+    <div class="rec-toggle" role="group" aria-label="Compare by">
+      <button type="button" data-act="rec-mode" data-mode="kg" aria-pressed="${!rel}">Kilos</button>
+      <button type="button" data-act="rec-mode" data-mode="bw" aria-pressed="${rel}">Per body weight</button>
+    </div>
+    <p class="chart-note">${
+      rel
+        ? 'Best lift divided by body weight on that day, so the lighter lifter gets a fair shot. Reps exercises count reps.'
+        : 'Heaviest set for each exercise; more reps break a tie.'
+    } ${summary}</p>
+    ${
+      rows.length
+        ? `<div class="rec-head"><span></span>${PEOPLE.map((p) => `<span class="t-${teamOf(p)}">${esc(p)}</span>`).join('')}</div>
+           <ul class="rec-list">${rows.join('')}</ul>`
+        : `<p class="chart-empty">Records show up here once you log sets.</p>`
+    }
+  </section>`;
+}
+
+/* ---------- notifications: web push, set up per phone ---------- */
+
+const PUSH_PERSON = 'ft.push.person';
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function keyBytes(b64) {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function updatePushBox() {
+  const box = viewRace.querySelector('.push-body');
+  if (!box) return;
+  const them = esc(firstName(other(state.person)));
+  const say = (html) => {
+    if (box.isConnected) box.innerHTML = html;
+  };
+  if (!config.VAPID_PUBLIC_KEY || store?.kind !== 'supabase') return say('<p class="chart-note">Notifications need the shared Supabase database.</p>');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return say(
+      isIOS() && !standalone()
+        ? `<p class="chart-note">On iPhone, notifications only work from the home screen. In Safari, tap Share, then <b>Add to Home Screen</b>. Open the app from the new icon and turn notifications on here.</p>`
+        : `<p class="chart-note">This browser can't show notifications. Try Chrome on Android, or the app from the home screen on iPhone.</p>`
+    );
+  }
+  if (Notification.permission === 'denied') {
+    return say(`<p class="chart-note">Notifications are blocked for this app. Allow them in your phone's settings, then come back here.</p>`);
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  const who = localStorage.getItem(PUSH_PERSON);
+  if (sub && who) {
+    return say(`<p class="chart-note">On for ${esc(who)} on this phone: a ping when ${esc(firstName(other(who)))} scores, and a nudge after 3 days without a session.</p>
+      <button type="button" class="link" data-act="push-off">Turn off</button>`);
+  }
+  say(`<p class="chart-note">Get a ping when ${them} scores, and a nudge after 3 days without a session.</p>
+    <button type="button" class="pill" data-act="push-on">Turn on for ${esc(state.person)}</button>`);
+}
+
+async function pushOn(btn) {
+  btn.disabled = true;
+  try {
+    if ((await Notification.requestPermission()) !== 'granted') {
+      toast('Notifications were not allowed.');
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    const sub =
+      (await reg.pushManager.getSubscription()) ??
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(config.VAPID_PUBLIC_KEY) }));
+    const { endpoint, keys } = sub.toJSON();
+    await store.savePushSub({ endpoint, person: state.person, p256dh: keys.p256dh, auth: keys.auth });
+    localStorage.setItem(PUSH_PERSON, state.person);
+    toast(`Notifications on for ${state.person}`);
+  } catch (err) {
+    console.error(err);
+    toast(`Couldn't turn on notifications: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    updatePushBox();
+  }
+}
+
+async function pushOff(btn) {
+  btn.disabled = true;
+  try {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (sub) {
+      await store.deletePushSub(sub.endpoint);
+      await sub.unsubscribe();
+    }
+    localStorage.removeItem(PUSH_PERSON);
+    toast('Notifications off on this phone');
+  } catch (err) {
+    console.error(err);
+    toast(`Couldn't turn off notifications: ${err.message}`);
+  } finally {
+    updatePushBox();
+  }
+}
+
+/* ---------- paying off a pint ---------- */
+
+async function payPint(no, withPhoto, btn) {
+  const race = runRaces(state.everyone, PEOPLE, PROGRAM_KEYS).find((r) => r.no === no && r.winner);
+  if (!race) return;
+  const loser = other(race.winner);
+  let photo;
+  if (withPhoto) {
+    photo = await takePhoto({
+      title: 'Photo of the pint',
+      caption: `Race ${no}: ${loser} paid ${race.winner} a Guinness`,
+      accent: teamOf(race.winner) === 'red' ? '#ff9aa4' : '#8fb3ff',
+    });
+    if (!photo) return;
+  }
+  btn.disabled = true;
+  try {
+    const photo_path = photo ? await store.uploadPhoto('pints', photo) : null;
+    await store.savePint({ race_no: no, winner: race.winner, photo_path, paid_at: new Date().toISOString() });
+    await loadWorkouts();
+    renderAll();
+    toast(`Race ${no} settled. Cheers!`);
+  } catch (err) {
+    console.error(err);
+    btn.disabled = false;
+    toast(`Couldn't save: ${err.message}`);
+  }
+}
+
+viewRace.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const no = Number(b.dataset.no);
+  switch (b.dataset.act) {
+    case 'pint-photo':
+      return payPint(no, true, b);
+    case 'pint-paid':
+      return payPint(no, false, b);
+    case 'pint-undo': {
+      if (!confirm(`Mark the pint for race ${no} as not paid?`)) return;
+      try {
+        const pay = (state.pints ?? []).find((x) => x.race_no === no);
+        await store.deletePint(no);
+        if (pay?.photo_path) store.deletePhoto(pay.photo_path).catch(() => {});
+        await loadWorkouts();
+        renderAll();
+      } catch (err) {
+        toast(`Couldn't undo: ${err.message}`);
+      }
+      return;
+    }
+    case 'rec-mode': {
+      state.recMode = b.dataset.mode;
+      const y = window.scrollY;
+      renderRace();
+      window.scrollTo(0, y);
+      return;
+    }
+    case 'push-on':
+      return pushOn(b);
+    case 'push-off':
+      return pushOff(b);
+  }
+});
 
 // Opening Race: each runner moves from where it stood the last time you looked,
 // so you see what the other one did since. Scores count up the same way.
@@ -1601,16 +1903,149 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
-async function loadWorkouts() {
-  const [mine, race] = await Promise.all([
-    store.listWorkouts(state.person),
-    store.listRace().catch((err) => {
-      console.error(err);
-      return null;
-    }),
-  ]);
-  state.workouts = mine;
-  state.raceEntries = race;
+/* ---------- offline: saves wait in an outbox on the phone until there is a connection ---------- */
+
+const OUTBOX = 'ft.outbox.v1';
+const CACHE = 'ft.cache.v1';
+const readJson = (key, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const readOutbox = () => readJson(OUTBOX, []);
+const writeOutbox = (list) => localStorage.setItem(OUTBOX, JSON.stringify(list));
+const isOffline = (err) =>
+  !navigator.onLine || /failed to fetch|load failed|networkerror|network request failed|fetch failed|timed? ?out|aborted/i.test(String(err?.message ?? err));
+
+function queueEntry(entry) {
+  const list = readOutbox();
+  const old = list.find((x) => x.row.id === entry.row.id);
+  // An edit of a workout that is still waiting keeps the photo it was saved with.
+  if (old && !entry.photoData && !entry.row.photo_path) {
+    entry.photoData = old.photoData;
+    if (old.row.photo_path) entry.row.photo_path = old.row.photo_path;
+  }
+  try {
+    writeOutbox([...list.filter((x) => x !== old), entry]);
+  } catch {
+    throw new Error("the phone is out of space for offline saves");
+  }
+}
+
+// Uploads the photo (once), then the workout. Safe to repeat.
+async function sendEntry(entry, onPhoto = () => {}) {
+  if (entry.photoData) {
+    entry.row.photo_path = await store.uploadPhoto(entry.row.person, entry.photoData);
+    entry.photoData = null;
+    onPhoto();
+  }
+  await store.saveWorkout(entry.row, entry.sets);
+  if (entry.oldPhoto && entry.oldPhoto !== entry.row.photo_path) store.deletePhoto(entry.oldPhoto).catch(() => {});
+}
+
+let flushing = false;
+let flushErrorShown = false;
+async function flushOutbox() {
+  if (flushing || !store || store.kind === 'local' || !navigator.onLine) return;
+  let list = readOutbox();
+  if (!list.length) return;
+  flushing = true;
+  let sent = 0;
+  try {
+    for (const entry of [...list]) {
+      await sendEntry(entry, () => writeOutbox(list));
+      list = list.filter((x) => x !== entry);
+      writeOutbox(list);
+      sent++;
+    }
+  } catch (err) {
+    console.error(err);
+    if (!isOffline(err) && !flushErrorShown) {
+      flushErrorShown = true;
+      toast(`Couldn't upload a workout saved offline: ${err.message}`);
+    }
+  } finally {
+    flushing = false;
+  }
+  if (sent) {
+    await loadWorkouts().catch(() => {});
+    renderAll();
+    toast(`Uploaded ${plural(sent, 'workout')} saved offline`);
+  }
+}
+
+// What the outbox holds, shaped like loaded workouts.
+function pendingWorkouts() {
+  return readOutbox().map((e) => ({
+    ...e.row,
+    photo_path: e.row.photo_path ?? null,
+    created_at: e.queuedAt,
+    sets: e.sets,
+    pending: true,
+    pendingPhoto: e.photoData || undefined,
+  }));
+}
+function withPending(list, pending) {
+  const ids = new Set(pending.map((w) => w.id));
+  return [...list.filter((w) => !ids.has(w.id)), ...pending].sort(
+    (a, b) => b.date.localeCompare(a.date) || String(b.created_at).localeCompare(String(a.created_at))
+  );
+}
+
+function updateMode() {
+  const m = $('#mode');
+  const waiting = store?.kind === 'supabase' ? readOutbox().length : 0;
+  m.textContent =
+    store?.kind === 'local'
+      ? 'Saved on this device only. Connect Supabase to share logs.'
+      : waiting
+        ? `${plural(waiting, 'save')} ${waiting === 1 ? 'waits' : 'wait'} to upload. ${waiting === 1 ? 'It goes up by itself' : 'They go up by themselves'} when you're online.`
+        : state.offline
+          ? 'Offline. Showing what this phone loaded last time.'
+          : '';
+  m.hidden = !m.textContent;
+}
+
+// With { offline: true }, or when the database doesn't answer within 8 s, it shows the copy saved on the phone.
+async function loadWorkouts({ offline = false } = {}) {
+  let mine, everyone, pints;
+  try {
+    if (offline) throw new Error('offline');
+    const slow = new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 8000));
+    [mine, everyone, pints] = await Promise.race([slow, Promise.all([
+      store.listWorkouts(state.person),
+      store.listEveryone(),
+      store.listPints().catch((err) => {
+        if (isOffline(err)) throw err;
+        console.error(err);
+        return null;
+      }),
+    ])]);
+    state.offline = false;
+    const cache = readJson(CACHE, { mine: {} });
+    cache.mine[state.person] = mine;
+    cache.everyone = everyone;
+    cache.pints = pints;
+    try {
+      localStorage.setItem(CACHE, JSON.stringify(cache));
+    } catch {
+      /* no room for the offline copy; the app still works online */
+    }
+  } catch (err) {
+    const cache = readJson(CACHE, null);
+    if (!(offline || isOffline(err)) || !cache?.everyone) throw err;
+    state.offline = true;
+    mine = cache.mine[state.person] ?? [];
+    everyone = cache.everyone;
+    pints = cache.pints ?? null;
+  }
+  const pending = pendingWorkouts();
+  state.workouts = withPending(mine, pending.filter((w) => w.person === state.person));
+  state.everyone = withPending(everyone, pending);
+  state.pints = pints;
+  updateMode();
 }
 
 // Lasse plays in blue, Audrius in red.
@@ -1701,18 +2136,25 @@ function buildShell() {
   });
 }
 
+// The service worker keeps the app's files on the phone, so it opens without a connection, and shows notifications.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register(new URL(`../sw.js${V}`, import.meta.url)).catch((err) => console.error(err));
+}
+
 pruneDrafts();
 buildShell();
 renderPerson();
 setTab('log');
 try {
   store = await createStore(config);
-  if (store.kind === 'local') {
-    const m = $('#mode');
-    m.textContent = 'Saved on this device only. Connect Supabase to share logs.';
-    m.hidden = false;
-  }
+  updateMode();
   await loadOrFail();
+  if (location.hash === '#race') setTab('race');
+  flushOutbox();
+  window.addEventListener('online', flushOutbox);
+  window.addEventListener('offline', updateMode);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && flushOutbox());
+  setInterval(flushOutbox, 30000);
 } catch (err) {
   console.error(err);
   viewLog.innerHTML = `<div class="empty-state"><p>Couldn't connect to the database: ${esc(err.message)}</p></div>`;
