@@ -93,79 +93,139 @@ main {
   padding: 16px 16px 24px;
 }
 
-/* ---------- log ---------- */
-.date-row {
+/* ---------- log: today's session ---------- */
+.today-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-.date-row label {
-  font-weight: 500;
-}
-.date-row input {
+.today-date {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
   font: 600 20px/1 var(--cond);
-  color: var(--steel);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 10px;
-  min-height: 44px;
+  color: var(--rubber);
+  cursor: pointer;
+}
+.today-date input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.today-date:focus-within {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.today-title {
+  margin: 0 0 18px;
+  font: 700 clamp(48px, 15vw, 68px)/0.92 var(--cond);
+  letter-spacing: -0.01em;
 }
 
-.days {
+/* The rotation as plates on a bar: steel = done this round, person colour = chosen. */
+.track {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  margin: 14px 0;
+  grid-template-columns: repeat(5, 1fr);
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
 }
-.day {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-height: 60px;
-  padding: 6px 4px;
-  background: var(--paper);
-  border: 1.5px solid var(--line);
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 500;
-}
-.day b {
-  font: 700 22px/1 var(--cond);
-}
-.day[aria-pressed='true'] {
+.track::before {
+  content: '';
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
   background: var(--steel);
-  border-color: var(--steel);
+}
+.track li {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+.plate {
+  appearance: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 3px solid var(--steel);
+  background: var(--chalk);
+  color: var(--steel);
+  font: 700 19px/1 var(--cond);
+  transition: transform 0.15s ease-out;
+}
+.plate.done {
+  background: var(--steel);
+  color: var(--chalk);
+}
+.plate[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
+  transform: scale(1.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .plate {
+    transition: none;
+  }
+}
+.weighin {
+  appearance: none;
+  min-height: 40px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--rubber);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.weighin[aria-pressed='true'] {
+  color: var(--accent);
+  text-decoration-thickness: 2px;
 }
 .editing {
-  margin: -4px 0 12px;
+  margin: 4px 0 0;
   font-size: 14px;
   color: var(--rubber);
 }
 
-.bw {
+/* Body weight as a logbook line */
+.bw-row {
   appearance: none;
   width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  min-height: 68px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px 0 12px;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   text-align: left;
 }
 .bw-label {
   font-weight: 500;
 }
+.leader {
+  flex: 1;
+  border-bottom: 2px dotted var(--line);
+  transform: translateY(-4px);
+}
 .bw-val {
-  font: 700 38px/1 var(--cond);
+  font: 700 34px/1 var(--cond);
 }
 .bw-val small,
 .cell small {
@@ -174,7 +234,7 @@ main {
   margin-left: 3px;
 }
 .bw-val.empty {
-  font-size: 24px;
+  font-size: 22px;
   color: var(--accent);
 }
 
@@ -248,7 +308,7 @@ main {
   min-height: 54px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 6px;
   font: 600 28px/1 var(--cond);
 }
 .cell.empty {
@@ -258,8 +318,7 @@ main {
   border-style: dashed;
 }
 .cell:active,
-.bw:active,
-.day:active {
+.bw-row:active {
   transform: scale(0.98);
 }
 .ex-foot {

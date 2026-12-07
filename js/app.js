@@ -95,6 +95,18 @@ function suggestedDay(date) {
   return PROGRAM.days[(i + 1) % PROGRAM.days.length].key;
 }
 
+// Program days already trained in the current round of the rotation:
+// walk back from the date until a day repeats.
+function doneThisRound(date) {
+  const done = new Set();
+  for (const w of state.workouts) {
+    if (w.day_key === WEIGH_IN.key || w.date > date) continue;
+    if (done.has(w.day_key)) break;
+    done.add(w.day_key);
+  }
+  return done;
+}
+
 /* ---------- the log form ---------- */
 
 function buildForm(date, dayKey) {
@@ -153,20 +165,34 @@ function renderLog() {
   const isWeighIn = f.dayKey === WEIGH_IN.key;
   const saveLabel = isWeighIn ? (f.id ? 'Update weigh-in' : 'Save weigh-in') : f.id ? 'Update workout' : 'Save workout';
 
+  const day = dayByKey(f.dayKey);
+  const done = doneThisRound(f.date);
+
   let html = `
-    <div class="date-row">
-      <label for="date">Date</label>
-      <input type="date" id="date" value="${f.date}" max="${todayISO()}">
-    </div>
-    <div class="days" role="group" aria-label="Workout">
-      ${DAYS.map(
-        (d) => `<button type="button" class="day" data-act="day" data-key="${esc(d.key)}" aria-pressed="${d.key === f.dayKey}">
-          ${d.key === WEIGH_IN.key ? '' : `<b>${esc(d.key)}</b>`}<span>${esc(d.name)}</span></button>`
-      ).join('')}
+    <div class="today">
+      <div class="today-top">
+      <label class="today-date">
+        <span>${f.date === todayISO() ? 'Today, ' : ''}${niceDate(f.date)}</span>
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <input type="date" id="date" value="${f.date}" max="${todayISO()}" aria-label="Workout date">
+      </label>
+      <button type="button" class="weighin" data-act="day" data-key="${WEIGH_IN.key}" aria-pressed="${isWeighIn}">Weigh-in only</button>
+      </div>
+      <h1 class="today-title">${esc(day?.name ?? f.dayKey)}</h1>
+      <ol class="track" aria-label="Program rotation">
+        ${PROGRAM.days
+          .map((d) => {
+            const isDone = done.has(d.key);
+            return `<li><button type="button" class="plate${isDone ? ' done' : ''}" data-act="day" data-key="${esc(d.key)}"
+              aria-pressed="${d.key === f.dayKey}" aria-label="${esc(d.name)} (${esc(d.key)})${isDone ? ', done this round' : ''}">${esc(d.key)}</button></li>`;
+          })
+          .join('')}
+      </ol>
     </div>
     ${f.id ? `<p class="editing">Already logged for ${niceDate(f.date)}. Changes update that entry.</p>` : ''}
-    <button type="button" class="bw" data-act="bw">
+    <button type="button" class="bw-row" data-act="bw">
       <span class="bw-label">Body weight</span>
+      <span class="leader" aria-hidden="true"></span>
       ${f.bodyWeight != null ? `<span class="bw-val">${fmt(f.bodyWeight)}<small>kg</small></span>` : '<span class="bw-val empty">Add</span>'}
     </button>`;
 
@@ -204,6 +230,14 @@ viewLog.addEventListener('change', (e) => {
 });
 
 viewLog.addEventListener('click', async (e) => {
+  if (e.target.id === 'date') {
+    try {
+      e.target.showPicker?.();
+    } catch {
+      /* the browser opens its own picker */
+    }
+    return;
+  }
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const f = state.form;
