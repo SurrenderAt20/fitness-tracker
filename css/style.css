@@ -16,6 +16,10 @@
   --sans: 'Barlow', system-ui, -apple-system, sans-serif;
   --nav-h: 62px;
   --safe-b: env(safe-area-inset-bottom, 0px);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* strong ease-out for UI */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1); /* iOS-like drawer curve */
+  --dur-press: 160ms; /* press feedback */
   color-scheme: dark;
 }
 
@@ -344,10 +348,30 @@ span.seg {
   background: var(--surface);
   color: var(--muted);
 }
+.cell,
+.bw-row,
+.seg,
+.check,
+.save,
+.pill,
+.link,
+.weighin,
+.who button,
+.tabs button,
+.sheet-actions button {
+  transition: transform var(--dur-press) var(--ease-out);
+}
 .cell:active,
 .bw-row:active,
 .seg:active,
-.check:active {
+.check:active,
+.save:not(:disabled):active,
+.pill:active,
+.link:active,
+.weighin:active,
+.who button:active,
+.tabs button:active,
+.sheet-actions button:active {
   transform: scale(0.97);
 }
 .ex-foot {
@@ -415,10 +439,11 @@ span.seg {
 }
 .progress-bar i {
   display: block;
+  width: 100%;
   height: 100%;
   background: var(--blue);
-  border-radius: 2px;
-  transition: width 0.25s ease-out;
+  transform-origin: left center;
+  transition: transform 250ms var(--ease-out);
 }
 .save {
   appearance: none;
@@ -529,8 +554,84 @@ span.seg {
   color: var(--muted);
   font-size: 14px;
 }
+.streak-full {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.streak-full b {
+  min-width: 1.1em;
+  font: italic 800 54px/0.85 var(--cond);
+  color: var(--text);
+  text-align: center;
+}
+.streak-full span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font: 600 16px/1.2 var(--sans);
+}
+.streak-full small {
+  color: var(--muted);
+  font: 400 13px/1.3 var(--sans);
+}
 .stat-block {
   margin-top: 36px;
+}
+.stat-block h3 {
+  margin: 26px 0 4px;
+  font: italic 700 20px/1 var(--cond);
+  text-transform: uppercase;
+}
+.chart-note {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.tiles > div {
+  padding: 12px 10px 10px;
+  border-radius: 14px;
+  background: var(--surface);
+}
+.tiles > div:first-child {
+  background: var(--blue-soft);
+}
+.tiles dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.tiles dd {
+  margin: 6px 0 0;
+  font: italic 800 38px/0.85 var(--cond);
+}
+.tiles dd small {
+  margin-left: 4px;
+  color: var(--muted);
+  font: 500 13px var(--sans);
+}
+.chart.bars .bar-val {
+  fill: var(--text);
+  font: 600 10px var(--sans);
+}
+.chart.bars text.now {
+  fill: var(--text);
+  font-weight: 600;
+}
+.chart .chart-value {
+  fill: var(--text);
+  font: italic 800 18px var(--cond);
 }
 .stat-block h2 {
   margin: 0 0 12px;
@@ -563,6 +664,7 @@ span.seg {
 }
 .bw-summary b {
   font: italic 800 40px/0.9 var(--cond);
+  white-space: nowrap;
 }
 .bw-summary span {
   color: var(--muted);
@@ -678,6 +780,12 @@ span.seg {
   align-items: flex-end;
   justify-content: center;
   background: rgb(0 0 0 / 0.6);
+  animation: backdrop-in 150ms var(--ease-out);
+}
+@keyframes backdrop-in {
+  from {
+    background-color: rgb(0 0 0 / 0);
+  }
 }
 .sheet {
   width: 100%;
@@ -685,17 +793,22 @@ span.seg {
   background: var(--surface);
   border-radius: 22px 22px 0 0;
   padding: 18px 16px calc(16px + var(--safe-b));
-  animation: sheet-up 0.18s ease-out;
+  animation: sheet-up 200ms var(--ease-drawer);
 }
 @keyframes sheet-up {
   from {
     transform: translateY(24px);
-    opacity: 0.6;
+    opacity: 0;
+  }
+}
+@keyframes sheet-fade {
+  from {
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet {
-    animation: none;
+    animation: sheet-fade 150ms var(--ease-out);
   }
   .progress-bar i {
     transition: none;
@@ -823,7 +936,7 @@ span.seg {
   font-weight: 500;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s, transform 0.2s;
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 .toast.show {
   opacity: 1;

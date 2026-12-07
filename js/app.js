@@ -83,7 +83,7 @@ const state = {
   workouts: [], // newest first
   form: null,
   openId: null,
-  statOpen: null,
+  statOpen: undefined, // undefined: open the first exercise; null: all closed
 };
 let store;
 
@@ -147,23 +147,32 @@ function weekMap() {
 const isFullWeek = (set) => Boolean(set) && PROGRAM_KEYS.every((k) => set.has(k));
 const doneInWeek = (iso) => weekMap().get(weekStart(iso)) ?? new Set();
 
-function streakInfo() {
-  const m = weekMap();
+// Counts weeks in a row that pass `test`. The current week adds once it passes,
+// but an unfinished current week never breaks the run.
+function weekRun(m, test) {
   const thisWeek = weekStart(todayISO());
-  // This week only adds to the streak once it is full; an unfinished week doesn't break it.
-  let streak = isFullWeek(m.get(thisWeek)) ? 1 : 0;
-  for (let wk = shiftDays(thisWeek, -7); isFullWeek(m.get(wk)); wk = shiftDays(wk, -7)) streak++;
-
+  let streak = test(m.get(thisWeek)) ? 1 : 0;
+  for (let wk = shiftDays(thisWeek, -7); test(m.get(wk)); wk = shiftDays(wk, -7)) streak++;
   let best = 0;
   let run = 0;
   const first = [...m.keys()].sort()[0];
   if (first) {
     for (let wk = first; wk <= thisWeek; wk = shiftDays(wk, 7)) {
-      run = isFullWeek(m.get(wk)) ? run + 1 : 0;
+      run = test(m.get(wk)) ? run + 1 : 0;
       best = Math.max(best, run);
     }
   }
-  return { streak, best, thisWeek: m.get(thisWeek) ?? new Set() };
+  return { streak, best };
+}
+const hasSession = (set) => Boolean(set?.size);
+
+function streakInfo() {
+  const m = weekMap();
+  return {
+    trained: weekRun(m, hasSession), // weeks with at least one session
+    full: weekRun(m, isFullWeek), // weeks with every program session
+    thisWeek: m.get(weekStart(todayISO())) ?? new Set(),
+  };
 }
 
 // Today's session if there is one, otherwise the first one not done this week.
@@ -347,12 +356,20 @@ function renderLog() {
       </section>`;
   });
 
+  const ratio = total ? checked / total : 0;
+  const prevBar = viewLog.querySelector('.progress-bar i');
+  const prevRatio = prevBar ? Number(prevBar.dataset.ratio) : ratio;
   const progress = total
-    ? `<div class="progress"><div class="progress-bar"><i style="width:${Math.round((checked / total) * 100)}%"></i></div>
+    ? `<div class="progress"><div class="progress-bar"><i data-ratio="${ratio}" style="transform:scaleX(${prevRatio})"></i></div>
         <span>${checked} of ${total} sets done</span></div>`
     : '';
   html += `<div class="save-bar">${progress}<button type="button" class="save" data-act="save">${saveLabel}</button></div>`;
   viewLog.innerHTML = html;
+  const bar = viewLog.querySelector('.progress-bar i');
+  if (bar && prevRatio !== ratio) {
+    bar.getBoundingClientRect(); // commit the old scale so the change transitions
+    bar.style.transform = `scaleX(${ratio})`;
+  }
 }
 
 // Mark the form as changed by hand so it is kept as a draft until saved.
@@ -508,8 +525,8 @@ async function save(btn) {
     renderAll();
     const weekNow = doneInWeek(f.date);
     if (weekBefore < PROGRAM_KEYS.length && isFullWeek(weekNow)) {
-      const { streak } = streakInfo();
-      toast(`Week complete. ${streak} ${streak === 1 ? 'week' : 'weeks'} in a row`);
+      const { streak } = streakInfo().full;
+      toast(`Week complete. ${streak} full ${streak === 1 ? 'week' : 'weeks'} in a row`);
     } else {
       toast(`${f.dayKey === WEIGH_IN.key ? 'Weigh-in' : 'Workout'} ${wasUpdate ? 'updated' : 'saved'}`);
     }
@@ -601,6 +618,7 @@ viewHistory.addEventListener('click', async (e) => {
 
 /* ---------- stats ---------- */
 
+// One point is enough: it shows as a single dot, the line grows from the second session.
 function lineChart(points, unit, label) {
   const W = 320;
   const H = 150;
@@ -612,9 +630,13 @@ function lineChart(points, unit, label) {
     min -= 1;
     max += 1;
   }
+  const single = points.length === 1;
   const t0 = dateOf(points[0].x).getTime();
   const span = dateOf(points.at(-1).x).getTime() - t0;
-  const X = (p, i) => pl + (span ? (dateOf(p.x).getTime() - t0) / span : i / Math.max(1, points.length - 1)) * (W - pl - pr);
+  const X = (p, i) =>
+    single
+      ? (pl + W - pr) / 2
+      : pl + (span ? (dateOf(p.x).getTime() - t0) / span : i / (points.length - 1)) * (W - pl - pr);
   const Y = (y) => pt + (1 - (y - min) / (max - min)) * (H - pt - pb);
   const xy = points.map((p, i) => [X(p, i), Y(p.y)]);
   const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
@@ -625,19 +647,33 @@ function lineChart(points, unit, label) {
     <line x1="${pl}" x2="${W - pr}" y1="${Y(min)}" y2="${Y(min)}" stroke="var(--line)" stroke-dasharray="3 4"/>
     <text x="0" y="${Y(max) + 4}">${fmt(max)}</text>
     <text x="0" y="${Y(min) + 4}">${fmt(min)}</text>
-    <path d="${area}" fill="var(--blue)" opacity="0.12"/>
+    ${
+      single
+        ? `<text class="chart-value" x="${lx.toFixed(1)}" y="${(ly - 14).toFixed(1)}" text-anchor="middle">${fmt(points[0].y)} ${esc(unit)}</text>`
+        : `<path d="${area}" fill="var(--blue)" opacity="0.12"/>
     <path d="${line}" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${xy.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--blue)"/>`).join('')}
+    ${xy.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--blue)"/>`).join('')}`
+    }
     <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="5" fill="var(--blue)" stroke="var(--text)" stroke-width="2"/>
-    <text x="${pl}" y="${H - 6}">${shortDate(points[0].x)}</text>
-    <text x="${W - pr}" y="${H - 6}" text-anchor="end">${shortDate(points.at(-1).x)}</text>
+    ${
+      single
+        ? `<text x="${lx.toFixed(1)}" y="${H - 6}" text-anchor="middle">${shortDate(points[0].x)}</text>`
+        : `<text x="${pl}" y="${H - 6}">${shortDate(points[0].x)}</text>
+    <text x="${W - pr}" y="${H - 6}" text-anchor="end">${shortDate(points.at(-1).x)}</text>`
+    }
   </svg>`;
 }
 
 function sparkline(values) {
-  if (values.length < 2) return '<span></span>';
   const W = 84;
   const H = 30;
+  if (!values.length) return '<span></span>';
+  if (values.length === 1) {
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+      <line x1="3" x2="${W - 3}" y1="${H / 2}" y2="${H / 2}" stroke="var(--line)" stroke-dasharray="3 4"/>
+      <circle cx="${W - 6}" cy="${H / 2}" r="3" fill="var(--text)"/>
+    </svg>`;
+  }
   let min = Math.min(...values);
   let max = Math.max(...values);
   if (min === max) {
@@ -650,6 +686,78 @@ function sparkline(values) {
     <polyline points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="3" fill="var(--text)"/>
   </svg>`;
+}
+
+// bars: [{ label, value, current }]. The current period is white, the rest blue.
+function barChart(bars, label, { target = null, floor = 1 } = {}) {
+  const W = 320;
+  const H = 136;
+  const [pl, pr, pt, pb] = [4, 4, 16, 20];
+  const top = Math.max(target ?? 0, floor, ...bars.map((b) => b.value));
+  const slot = (W - pl - pr) / bars.length;
+  const bw = Math.min(16, slot * 0.62);
+  const base = H - pb;
+  const Y = (v) => pt + (1 - v / top) * (base - pt);
+  const body = bars
+    .map((b, i) => {
+      const cx = pl + slot * i + slot / 2;
+      const x = (cx - bw / 2).toFixed(1);
+      const fill = b.current ? 'var(--text)' : 'var(--blue)';
+      const bar = b.value
+        ? `<rect x="${x}" y="${Y(b.value).toFixed(1)}" width="${bw.toFixed(1)}" height="${(base - Y(b.value)).toFixed(1)}" rx="3" fill="${fill}"/>
+           <text class="bar-val" x="${cx.toFixed(1)}" y="${(Y(b.value) - 4).toFixed(1)}" text-anchor="middle">${b.value}</text>`
+        : `<rect x="${x}" y="${base - 2}" width="${bw.toFixed(1)}" height="2" rx="1" fill="var(--line)"/>`;
+      return `${bar}<text${b.current ? ' class="now"' : ''} x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle">${esc(b.label)}</text>`;
+    })
+    .join('');
+  const goal =
+    target != null
+      ? `<line x1="${pl}" x2="${W - pr}" y1="${Y(target).toFixed(1)}" y2="${Y(target).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="3 4"/>`
+      : '';
+  return `<svg class="chart bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${goal}${body}</svg>`;
+}
+
+function isoWeek(iso) {
+  const d = dateOf(iso);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); // Thursday of this week
+  const jan4 = dateOf(`${d.getFullYear()}-01-04`);
+  return 1 + Math.round(((d - jan4) / 864e5 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+}
+
+// Program sessions only: a weigh-in on its own is not a workout.
+function workoutCounts() {
+  const today = todayISO();
+  const ws = state.workouts.filter((w) => PROGRAM_KEYS.includes(w.day_key) && w.date <= today);
+  const thisWeek = weekStart(today);
+  const month = today.slice(0, 7);
+  const year = today.slice(0, 4);
+
+  const perWeek = Array.from({ length: 12 }, (_, i) => {
+    const wk = shiftDays(thisWeek, (i - 11) * 7);
+    return { label: String(isoWeek(wk)), value: 0, current: wk === thisWeek, wk };
+  });
+  const perMonth = Array.from({ length: 12 }, (_, i) => ({
+    label: new Date(Number(year), i, 1).toLocaleDateString('en-GB', { month: 'narrow' }),
+    value: 0,
+    current: i === Number(today.slice(5, 7)) - 1,
+  }));
+  const counts = { week: 0, month: 0, year: 0, all: ws.length };
+  for (const w of ws) {
+    const wk = weekStart(w.date);
+    if (wk === thisWeek) counts.week++;
+    if (w.date.startsWith(month)) counts.month++;
+    if (w.date.startsWith(year)) {
+      counts.year++;
+      perMonth[Number(w.date.slice(5, 7)) - 1].value++;
+    }
+    const bar = perWeek.find((b) => b.wk === wk);
+    if (bar) bar.value++;
+  }
+  // Average over the finished weeks shown, from the first one with training.
+  const firstIdx = perWeek.findIndex((b) => b.value);
+  const done = firstIdx < 0 ? [] : perWeek.slice(firstIdx, -1);
+  const avg = done.length ? done.reduce((n, b) => n + b.value, 0) / done.length : null;
+  return { counts, perWeek, perMonth, year, avg, weeksAvg: done.length };
 }
 
 function exerciseSessions(name) {
@@ -670,20 +778,48 @@ function exerciseSessions(name) {
   return { sessions, points: [...weeks].map(([x, y]) => ({ x, y })), perWeek: true };
 }
 
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 function renderStats() {
-  const { streak, best, thisWeek } = streakInfo();
+  const { trained, full, thisWeek } = streakInfo();
   const N = PROGRAM_KEYS.length;
+  const { counts, perWeek, perMonth, year, avg, weeksAvg } = workoutCounts();
 
   let html = `
     <section class="streak">
-      <div class="streak-num"><b>${streak}</b><span>${streak === 1 ? 'week' : 'weeks'}<br>in a row</span></div>
-      <p>A week counts when all ${N} sessions are logged from Monday to Sunday.${best > streak ? ` Your best is ${best} weeks.` : ''}</p>
+      <div class="streak-num"><b>${trained.streak}</b><span>${trained.streak === 1 ? 'week' : 'weeks'}<br>in a row</span></div>
+      <p>Weeks without a break: every Monday to Sunday with at least one session.${
+        trained.best > trained.streak ? ` Your best is ${plural(trained.best, 'week')}.` : ''
+      }</p>
+      <div class="streak-full">
+        <b>${full.streak}</b>
+        <span>Full program ${full.streak === 1 ? 'week' : 'weeks'} in a row<small>All ${N} sessions in the same week.${
+          full.best > full.streak ? ` Best: ${full.best}.` : ''
+        }</small></span>
+      </div>
       <ol class="week" aria-label="This week's sessions">
         ${PROGRAM.days
           .map((d) => `<li><span class="seg${thisWeek.has(d.key) ? ' done' : ''}">${esc(d.key)}</span></li>`)
           .join('')}
       </ol>
       <p class="week-note">${thisWeek.size} of ${N} sessions done this week</p>
+    </section>
+
+    <section class="stat-block">
+      <h2>Workouts</h2>
+      <dl class="tiles">
+        <div><dt>This week</dt><dd>${counts.week}<small>of ${N}</small></dd></div>
+        <div><dt>This month</dt><dd>${counts.month}</dd></div>
+        <div><dt>In ${year}</dt><dd>${counts.year}</dd></div>
+        <div><dt>All time</dt><dd>${counts.all}</dd></div>
+      </dl>
+      <h3>Per week</h3>
+      <p class="chart-note">Last 12 weeks by week number. The dashed line is the full program, ${N} sessions.${
+        avg != null ? ` Average ${fmt(Math.round(avg * 10) / 10)} a week over ${plural(weeksAvg, 'finished week')}.` : ''
+      }</p>
+      ${barChart(perWeek, 'Workouts per week, last 12 weeks', { target: N })}
+      <h3>Per month in ${year}</h3>
+      ${barChart(perMonth, `Workouts per month in ${year}`, { floor: N * 2 })}
     </section>`;
 
   // Body weight: one point per day, the latest entry of that day.
@@ -691,48 +827,55 @@ function renderStats() {
   for (const w of [...state.workouts].reverse()) if (w.body_weight_kg != null) byDate.set(w.date, w.body_weight_kg);
   const bw = [...byDate].map(([x, y]) => ({ x, y }));
   html += `<section class="stat-block"><h2>Body weight</h2>`;
-  if (bw.length >= 2) {
+  if (!bw.length) {
+    html += `<p class="chart-empty">Log your body weight on the Log tab to start the curve.</p>`;
+  } else {
     const diff = bw.at(-1).y - bw[0].y;
     html += `<div class="bw-summary"><b>${fmt(bw.at(-1).y)} kg</b>
-      <span>${diff === 0 ? 'Same as' : `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} kg since`} ${shortDate(bw[0].x)}</span></div>
+      <span>${
+        bw.length < 2
+          ? 'Log again on another day to see the trend'
+          : `${diff === 0 ? 'Same as' : `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} kg since`} ${shortDate(bw[0].x)}`
+      }</span></div>
       ${lineChart(bw, 'kg', 'Body weight over time')}`;
-  } else {
-    html += `<p class="chart-empty">Log your body weight on two different days to see the curve.</p>`;
   }
   html += `</section>`;
 
-  // Exercises in program order.
+  // Exercises in program order. The first one with data opens by itself.
   const names = [...new Set(PROGRAM.days.flatMap((d) => d.exercises.map((e) => e.name)))];
   const rows = names
     .map((name) => ({ name, type: typeOf(name), ...exerciseSessions(name) }))
     .filter((r) => r.sessions.length);
+  const openName = state.statOpen === undefined ? rows[0]?.name : state.statOpen;
   html += `<section class="stat-block"><h2>Exercises</h2>`;
   if (!rows.length) {
-    html += `<p class="chart-empty">Log a workout to see how each exercise develops.</p>`;
+    html += `<p class="chart-empty">Save a workout to see how each exercise develops.</p>`;
   } else {
-    html += `<ul class="ex-stats">${rows
-      .map(({ name, type, sessions, points, perWeek }) => {
+    html += `<p class="chart-note">Tap an exercise to see its curve. Weight exercises show the heaviest set, the others reps or minutes.</p>
+      <ul class="ex-stats">${rows
+      .map(({ name, type, sessions, points, perWeek: weekly }) => {
         const unit = unitOf(type);
         const first = points[0].y;
         const latest = points.at(-1).y;
         const diff = latest - first;
-        const open = state.statOpen === name;
+        const open = openName === name;
         const change =
           points.length < 2
-            ? `<small class="flat">${perWeek ? 'First week' : 'First session'}</small>`
+            ? `<small class="flat">${weekly ? 'First week' : 'First session'}</small>`
             : diff === 0
               ? '<small class="flat">No change yet</small>'
               : `<small>${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${unit} since start</small>`;
         return `<li>
           <button type="button" class="xs-head" data-act="stat" data-name="${esc(name)}" aria-expanded="${open}">
-            <span class="xs-name">${esc(name)}<small>${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}${perWeek ? ', minutes per week' : ''}</small></span>
+            <span class="xs-name">${esc(name)}<small>${plural(sessions.length, 'session')}${weekly ? ', minutes per week' : ''}</small></span>
             ${sparkline(points.map((p) => p.y))}
             <span class="xs-val">${fmt(latest)} ${unit}${change}</span>
           </button>
           ${
             open
               ? `<div class="xs-body">
-                ${points.length >= 2 ? lineChart(points, unit, `${name} over time`) : ''}
+                ${lineChart(points, unit, `${name} over time`)}
+                ${points.length < 2 ? `<p class="chart-note">Your next ${weekly ? 'week' : 'session'} draws the line.</p>` : ''}
                 <ul class="xs-sessions">${[...sessions]
                   .reverse()
                   .slice(0, 8)
@@ -755,7 +898,8 @@ function renderStats() {
 viewStats.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act="stat"]');
   if (!b) return;
-  state.statOpen = state.statOpen === b.dataset.name ? null : b.dataset.name;
+  const open = b.getAttribute('aria-expanded') === 'true';
+  state.statOpen = open ? null : b.dataset.name;
   renderStats();
 });
 
@@ -801,7 +945,7 @@ async function switchPerson(person) {
   if (person === state.person) return;
   state.person = person;
   state.openId = null;
-  state.statOpen = null;
+  state.statOpen = undefined;
   localStorage.setItem('ft.person', person);
   renderPerson();
   await loadOrFail();
