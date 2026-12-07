@@ -1230,14 +1230,13 @@ function renderStats() {
   const { counts, perWeek, perMonth, year, avg, weeksAvg } = workoutCounts();
 
   const lastAt = lastWorkoutAt();
-  let html = lastAt
-    ? `<section class="since" data-since="${lastAt}" aria-label="Time since your last workout">
-        <p class="since-label">Since your last workout</p>
+  // Always shown; before the first saved session the digits wait as dashes.
+  let html = `<section class="since${lastAt ? '' : ' waiting'}"${lastAt ? ` data-since="${lastAt}"` : ''} aria-label="Time since your last workout">
+        <p class="since-label">${lastAt ? 'Since your last workout' : 'Since your last workout: the clock starts when you save your first session.'}</p>
         <div class="since-clock">${['days', 'hours', 'min', 'sec']
-          .map((u) => `<div><b data-unit="${u}">0</b><span>${u}</span></div>`)
+          .map((u) => `<div><b data-unit="${u}">${lastAt ? '0' : '–'}</b><span>${u}</span></div>`)
           .join('')}</div>
-      </section>`
-    : '';
+      </section>`;
   html += `
     <section class="streak">
       <div class="streak-num"><b data-count="${trained.streak}">${trained.streak}</b><span>${trained.streak === 1 ? 'week' : 'weeks'}<br>in a row</span></div>
@@ -1382,7 +1381,7 @@ function lastWorkoutAt() {
 
 // Ticks every second while Stats is visible; a unit that changes rolls in from above.
 function tickSince() {
-  const box = viewStats.querySelector('.since');
+  const box = viewStats.querySelector('.since[data-since]');
   if (!box || viewStats.hidden) return;
   let sec = Math.max(0, Math.floor((Date.now() - Number(box.dataset.since)) / 1000));
   const parts = { days: Math.floor(sec / 86400), hours: Math.floor((sec % 86400) / 3600), min: Math.floor((sec % 3600) / 60), sec: sec % 60 };

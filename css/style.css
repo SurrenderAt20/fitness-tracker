@@ -811,6 +811,9 @@ span.seg {
   color: var(--muted);
   font-size: 12px;
 }
+.since.waiting .since-clock b {
+  color: var(--muted);
+}
 .chart.bars rect {
   transform-box: fill-box;
   transform-origin: 50% 100%;
