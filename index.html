@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:ital,wght@0,500;0,700;1,800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=20261207161437">
+  <link rel="stylesheet" href="css/style.css?v=20261207163622">
 </head>
 <body data-slot="0">
   <header class="top">
@@ -24,19 +24,21 @@
     <section id="view-log" class="view" aria-label="Log"></section>
     <section id="view-history" class="view" aria-label="History" hidden></section>
     <section id="view-stats" class="view" aria-label="Stats" hidden></section>
+    <section id="view-race" class="view" aria-label="Race" hidden></section>
   </main>
 
   <nav class="tabs" aria-label="Sections">
     <button type="button" data-tab="log" aria-current="page">Log</button>
     <button type="button" data-tab="history">History</button>
     <button type="button" data-tab="stats">Stats</button>
+    <button type="button" data-tab="race">Race</button>
   </nav>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script type="module">
     // Version stamp, bumped by scripts/bump-version.sh before each update, so phones fetch fresh files after an update.
-    const v = '20261207161437';
+    const v = '20261207163622';
     import(`./js/app.js?v=${v}`);
   </script>
 </body>

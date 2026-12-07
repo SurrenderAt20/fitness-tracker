@@ -1,6 +1,6 @@
 // A store has: kind, listWorkouts(person), saveWorkout(workout, sets) → id, deleteWorkout(id),
-// and for check-in photos uploadPhoto(person, dataUrl) → path, photoUrl(path), deletePhoto(path).
-// A workout is { id, person, date, day_key, body_weight_kg, photo_path, created_at, sets: [...] }
+// listRace() → everyone's sessions without sets, and for check-in photos uploadPhoto(person, dataUrl) → path, photoUrl(path), deletePhoto(path).
+// A workout is { id, person, date, day_key, body_weight_kg, photo_path, checkin_distance_m, checkin_gym, created_at, sets: [...] }
 // and a set is { exercise, set_no, weight_kg, reps }.
 
 export async function createStore({ SUPABASE_URL, SUPABASE_ANON_KEY }) {
@@ -12,6 +12,7 @@ export async function createStore({ SUPABASE_URL, SUPABASE_ANON_KEY }) {
 }
 
 const BUCKET = 'checkins';
+const GPS_SETUP = 'The PureGym check needs a one-time setup in Supabase: run supabase/checkin-location.sql in the SQL Editor.';
 const PHOTO_SETUP = 'Check-in photos need a one-time setup in Supabase: run supabase/checkin-photos.sql in the SQL Editor.';
 
 function supabaseStore(sb) {
@@ -23,11 +24,18 @@ function supabaseStore(sb) {
   return {
     kind: 'supabase',
     async listWorkouts(person) {
-      const q = (cols) => sb.from('workouts').select(`${cols}, ${SETS}`).eq('person', person);
-      let res = await q('id, person, date, day_key, body_weight_kg, photo_path, created_at');
-      // Until the photo column exists, keep working without it.
-      if (res.error?.code === '42703') res = await q('id, person, date, day_key, body_weight_kg, created_at');
-      return sortWorkouts(check(res));
+      // Newer columns come from optional setup scripts; until they exist, read without them.
+      let cols = ['id', 'person', 'date', 'day_key', 'body_weight_kg', 'photo_path', 'checkin_distance_m', 'checkin_gym', 'created_at'];
+      for (;;) {
+        const res = await sb.from('workouts').select(`${cols.join(', ')}, ${SETS}`).eq('person', person);
+        const missing = res.error?.code === '42703' && cols.find((c) => res.error.message.includes(c));
+        if (!missing) return sortWorkouts(check(res));
+        cols = cols.filter((c) => c !== missing);
+      }
+    },
+    // Everyone's sessions without sets, for the race.
+    async listRace() {
+      return check(await sb.from('workouts').select('person, date, day_key, created_at'));
     },
     async uploadPhoto(person, dataUrl) {
       const blob = await (await fetch(dataUrl)).blob();
@@ -47,8 +55,11 @@ function supabaseStore(sb) {
       const row = { person: w.person, date: w.date, day_key: w.day_key, body_weight_kg: w.body_weight_kg };
       // Only send the photo column when there is a photo, so saving works before the photo setup.
       if (w.photo_path !== undefined) row.photo_path = w.photo_path;
+      if (w.checkin_distance_m !== undefined) row.checkin_distance_m = w.checkin_distance_m;
+      if (w.checkin_gym !== undefined) row.checkin_gym = w.checkin_gym;
       let id = w.id;
       const failed = (res) => {
+        if (/checkin_distance_m|checkin_gym/.test(res.error?.message ?? '')) throw new Error(GPS_SETUP);
         if (res.error?.code === '42703' || /photo_path/.test(res.error?.message ?? '')) throw new Error(PHOTO_SETUP);
         return check(res);
       };
@@ -98,6 +109,9 @@ function localStore() {
         day_key: w.day_key,
         body_weight_kg: w.body_weight_kg,
         photo_path: w.photo_path !== undefined ? w.photo_path : k >= 0 ? all[k].photo_path ?? null : null,
+        checkin_distance_m:
+          w.checkin_distance_m !== undefined ? w.checkin_distance_m : k >= 0 ? all[k].checkin_distance_m ?? null : null,
+        checkin_gym: w.checkin_gym !== undefined ? w.checkin_gym : k >= 0 ? all[k].checkin_gym ?? null : null,
         created_at: k >= 0 ? all[k].created_at : new Date().toISOString(),
         sets: sets.map((s) => ({ ...s })),
       };
@@ -108,6 +122,9 @@ function localStore() {
     },
     async deleteWorkout(id) {
       write(read().filter((w) => w.id !== id));
+    },
+    async listRace() {
+      return read().map(({ person, date, day_key, created_at }) => ({ person, date, day_key, created_at }));
     },
     // On this device only, photos live in localStorage next to the workouts.
     async uploadPhoto(person, dataUrl) {

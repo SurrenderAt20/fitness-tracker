@@ -3,7 +3,7 @@
 // The date and time are burned into the photo.
 //
 // takePhoto({ title, caption }) → Promise<string | undefined>: a JPEG data URL, or
-// undefined when cancelled.
+// undefined when cancelled. `caption` may be a function, read at the moment of the shot.
 
 const MAX_EDGE = 1280;
 const QUALITY = 0.8;
@@ -12,7 +12,7 @@ const FACING_KEY = 'ft.camera.facing';
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-export function takePhoto({ title = 'Gym check-in', caption = '' } = {}) {
+export function takePhoto({ title = 'Gym check-in', caption = '', accent = '#8fb3ff' } = {}) {
   return new Promise((resolve) => {
     let stream = null;
     let facing = localStorage.getItem(FACING_KEY) === 'user' ? 'user' : 'environment';
@@ -112,7 +112,7 @@ export function takePhoto({ title = 'Gym check-in', caption = '' } = {}) {
       }
       ctx.drawImage(video, 0, 0, cw, ch);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      stamp(ctx, cw, ch, caption);
+      stamp(ctx, cw, ch, typeof caption === 'function' ? caption() : caption, accent);
       return canvas.toDataURL('image/jpeg', QUALITY);
     }
 
@@ -168,7 +168,7 @@ export function takePhoto({ title = 'Gym check-in', caption = '' } = {}) {
 }
 
 // Date, time and caption in the bottom corner, over a dark fade so they read on any photo.
-function stamp(ctx, w, h, caption) {
+function stamp(ctx, w, h, caption, accent) {
   const now = new Date();
   const date = now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   const time = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -189,7 +189,7 @@ function stamp(ctx, w, h, caption) {
   ctx.font = `600 ${2.6 * u}px Barlow, system-ui, sans-serif`;
   ctx.fillText(date, pad + tw + 1.8 * u, h - pad - (caption ? 4.6 * u : 0));
   if (caption) {
-    ctx.fillStyle = '#8fb3ff';
+    ctx.fillStyle = accent;
     ctx.font = `600 ${2.6 * u}px Barlow, system-ui, sans-serif`;
     ctx.fillText(caption, pad, h - pad);
   }

@@ -6,6 +6,8 @@ const config = await import(`./config.js${V}`);
 const { createStore } = await import(`./store.js${V}`);
 const { openPicker } = await import(`./picker.js${V}`);
 const { takePhoto } = await import(`./camera.js${V}`);
+const { PUREGYM_DK } = await import(`./puregym.js${V}`);
+const { RACE, runRaces } = await import(`./race.js${V}`);
 const { PEOPLE } = config;
 
 const DAYS = [...PROGRAM.days, WEIGH_IN];
@@ -42,6 +44,8 @@ const ICON_CHECK =
 /* ---------- motion: answers to taps, never on its own ---------- */
 
 const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
+// The current team colour (blue for Lasse, red for Audrius), for animations and the photo stamp.
+const accent = (v = '--blue') => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Web Animations with the app's ease-out. With reduced motion, movement is
@@ -145,6 +149,7 @@ let store;
 const viewLog = $('#view-log');
 const viewHistory = $('#view-history');
 const viewStats = $('#view-stats');
+const viewRace = $('#view-race');
 
 /* ---------- reading the logged data ---------- */
 
@@ -163,6 +168,38 @@ function lastSets(exercise, date, excludeId, dayKey = null) {
     if (s.length) return s;
   }
   return null;
+}
+
+// The last n logged sessions of an exercise before `date`, newest first.
+function recentSessions(name, date, excludeId, n) {
+  const out = [];
+  for (const w of state.workouts) {
+    if (out.length >= n) break;
+    if (w.id === excludeId || w.date > date) continue;
+    const s = w.sets.filter((x) => x.exercise === name).sort((a, b) => a.set_no - b.set_no);
+    if (s.length) out.push(s);
+  }
+  return out;
+}
+
+// Double progression: once every set reaches the target reps at the same weight
+// in two sessions in a row, go up one step. Otherwise stay and build reps.
+function progression(name, date, excludeId) {
+  const def = exDef(name);
+  if (!def || typeOf(name) !== 'weight' || !def.reps || !def.sets) return null;
+  const [last, prev] = recentSessions(name, date, excludeId, 2);
+  if (!last) return null;
+  const top = (sets) => Math.max(...sets.map((s) => s.weight_kg ?? 0));
+  const hit = (sets, w) => sets.length >= def.sets && sets.every((s) => s.weight_kg === w && (s.reps ?? 0) >= def.reps);
+  const w = top(last);
+  if (!w) return null;
+  const goal = `${def.sets} × ${def.reps}`;
+  if (!hit(last, w)) return { kind: 'stay', weight: w, text: `Stay at ${fmt(w)} kg until you hit ${goal}` };
+  if (!prev || !hit(prev, w)) return { kind: 'once', weight: w, text: `Hit ${goal} at ${fmt(w)} kg once more, then go up` };
+  const step = def.step ?? (w < 12 ? 1 : 2.5);
+  // Next step on the weight grid (26 kg → 27.5 kg), as dumbbells and plates come in steps.
+  const next = Math.round((Math.floor(w / step + 1e-9) + 1) * step * 100) / 100;
+  return { kind: 'up', weight: next, reps: def.reps, text: `Try ${fmt(next)} kg today` };
 }
 
 function bestBefore(name, type, date, excludeId) {
@@ -281,6 +318,8 @@ function buildForm(date, dayKey) {
     dayKey,
     bodyWeight: null,
     photoPath: null,
+    checkinDist: null,
+    checkinGym: null,
     exercises: day.exercises.map((ex) => {
       const last = lastSets(ex.name, date, null);
       // Cardio always starts from the day's target; the same bike is 30 or 60 min depending on the day.
@@ -298,6 +337,8 @@ function formFromWorkout(w) {
     dayKey: w.day_key,
     bodyWeight: w.body_weight_kg,
     photoPath: w.photo_path ?? null,
+    checkinDist: w.checkin_distance_m ?? null,
+    checkinGym: w.checkin_gym ?? null,
     exercises: exerciseOrder(w.day_key, w.sets).map((name) => {
       const def = day.exercises.find((e) => e.name === name);
       const logged = w.sets.filter((s) => s.exercise === name).sort((a, b) => a.set_no - b.set_no);
@@ -305,6 +346,17 @@ function formFromWorkout(w) {
       return { name, type: typeOf(name), note: def?.note, target: targetOf(def), sets, skipped: !logged.length };
     }),
   };
+}
+
+function suggestHtml(ex, f, i) {
+  if (f.id || ex.skipped) return '';
+  const p = progression(ex.name, f.date, f.id);
+  if (!p) return '';
+  if (p.kind !== 'up') return `<p class="suggest">${esc(p.text)}</p>`;
+  const applied = ex.sets.every((s) => s.weight === p.weight);
+  return `<p class="suggest up">${ICON_UP}<span>${esc(p.text)}</span>${
+    applied ? '<em>Set</em>' : `<button type="button" class="suggest-use" data-act="suggest" data-i="${i}">Use</button>`
+  }</p>`;
 }
 
 function gainChip(ex, f) {
@@ -394,7 +446,7 @@ function updateCheck(btn, ex, j) {
   if (full && !wasFull) {
     // The exercise is done: the ring closes, then pops, and the name lights up briefly.
     play(ring, [{ transform: 'scale(1)' }, { transform: 'scale(1.22)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 420, delay: 180 });
-    play(section.querySelector('h2'), [{ color: '#8fb3ff' }, { color: '#f4f4f2' }], { duration: 900, delay: 180 });
+    play(section.querySelector('h2'), [{ color: accent('--blue-text') }, { color: '#f4f4f2' }], { duration: 900, delay: 180 });
   }
 
   const { total: all, checked } = progressCounts();
@@ -440,8 +492,69 @@ function dayEnter(dir) {
   play(viewLog.querySelector('.seg[aria-pressed="true"]'), [{ transform: 'scale(0.9)' }, { transform: 'scale(1)' }], { duration: 260 });
 }
 
+/* ---------- PureGym check: distance to the nearest PureGym; only that is stored ---------- */
+
+const GYM_RADIUS = 150; // metres
+const ICON_PIN =
+  '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-7.1 7-12.5A7 7 0 0 0 5 9.5C5 14.9 12 22 12 22z" fill="currentColor"/><circle cx="12" cy="9.5" r="2.6" fill="var(--bg)"/></svg>';
+function metresBetween(a, b) {
+  const R = 6371000;
+  const rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// The nearest PureGym, with the distance minus the phone's own uncertainty
+// (up to 100 m, as GPS is rough indoors and in shopping centres).
+function nearestPureGym(pos) {
+  let best = null;
+  for (const [name, lat, lng] of PUREGYM_DK) {
+    const d = metresBetween(pos, { lat, lng });
+    if (!best || d < best.d) best = { name, d };
+  }
+  return { name: best.name, dist: Math.max(0, Math.round(best.d - Math.min(pos.acc ?? 0, 100))) };
+}
+const atGym = (d) => d != null && d <= GYM_RADIUS;
+const distText = (d) => (d >= 1000 ? `${fmt(Math.round(d / 100) / 10)} km` : `${d} m`);
+
+// Follows the phone's position while the camera is open. Never blocks the photo.
+function watchLocation() {
+  const out = { pos: null, error: null, stop() {} };
+  if (!navigator.geolocation) {
+    out.error = 'unavailable';
+    return out;
+  }
+  const id = navigator.geolocation.watchPosition(
+    (p) => (out.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+    (e) => (out.error = e.code === 1 ? 'denied' : 'unavailable'),
+    { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 }
+  );
+  out.stop = () => navigator.geolocation.clearWatch(id);
+  return out;
+}
+
+function placeLine(dist, gym) {
+  if (dist == null) return '';
+  return atGym(dist)
+    ? `<p class="checkin-loc ok">${ICON_PIN}<span>At PureGym ${esc(gym ?? '')}</span></p>`
+    : `<p class="checkin-loc">${ICON_PIN}<span>${distText(dist)} from the nearest PureGym${gym ? ` (${esc(gym)})` : ''}</span></p>`;
+}
+function locationLine(f) {
+  if (f.photoData) {
+    if (f.checkinDist != null) return placeLine(f.checkinDist, f.checkinGym);
+    if (f.checkinLoc === 'denied') return `<p class="checkin-loc">${ICON_PIN}<span>Location is off, so PureGym can't be confirmed</span></p>`;
+    if (f.checkinLoc === 'unavailable') return `<p class="checkin-loc">${ICON_PIN}<span>No location found for this photo</span></p>`;
+    return '';
+  }
+  return f.photoPath ? placeLine(f.checkinDist, f.checkinGym) : '';
+}
+
 // Gym check-in: a photo taken in the app's own camera, never picked from the library.
 function checkinRow(f) {
+  return `<div class="checkin-wrap">${checkinButton(f)}${locationLine(f)}</div>`;
+}
+function checkinButton(f) {
   const src = f.photoData ?? (f.photoPath ? store.photoUrl(f.photoPath) : '');
   if (!src) {
     return `<button type="button" class="checkin" data-act="photo">
@@ -507,6 +620,7 @@ function renderLog() {
         <p class="last">${
           last ? `Last time: ${last.map((s) => setText(ex.type, s.weight_kg, s.reps)).join(', ')}` : 'First time logging this'
         }</p>
+        ${suggestHtml(ex, f, i)}
         ${gainChip(ex, f)}
         <ol class="sets">
           ${ex.sets.map((s, j) => setRow(ex, s, i, j)).join('')}
@@ -642,14 +756,46 @@ viewLog.addEventListener('click', async (e) => {
     }
 
     case 'photo': {
-      const shot = await takePhoto({ title: 'Gym check-in', caption: `${state.person}, ${(dayByKey(f.dayKey)?.headline ?? [dayName(f.dayKey)]).join(' ')}` });
+      const loc = watchLocation();
+      const session = (dayByKey(f.dayKey)?.headline ?? [dayName(f.dayKey)]).join(' ');
+      const shot = await takePhoto({
+        title: 'Gym check-in',
+        accent: accent('--blue-text'),
+        // Read at the moment of the shot, so the PureGym is burned in when it is known.
+        caption: () => {
+          const g = loc.pos && nearestPureGym(loc.pos);
+          return `${state.person}, ${session}${g && atGym(g.dist) ? `, PureGym ${g.name}` : ''}`;
+        },
+      });
+      // Give the position a few more seconds if it hasn't arrived yet.
+      for (let t = 0; shot && !loc.pos && !loc.error && t < 8; t++) await new Promise((r) => setTimeout(r, 500));
+      loc.stop();
       if (shot) {
         f.photoData = shot;
         f.photoUploaded = null;
+        f.checkinPos = loc.pos;
+        f.checkinLoc = loc.pos ? 'ok' : loc.error ?? 'unavailable';
+        const g = loc.pos ? nearestPureGym(loc.pos) : null;
+        f.checkinDist = g?.dist ?? null;
+        f.checkinGym = g?.name ?? null;
         touch();
         renderLog();
         play(viewLog.querySelector('.checkin-thumb'), [{ opacity: 0, transform: 'scale(0.6)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 320 });
       }
+      break;
+    }
+
+    case 'suggest': {
+      const p = progression(ex.name, f.date, f.id);
+      if (p?.kind !== 'up') break;
+      for (const s of ex.sets) if (!s.done) {
+        s.weight = p.weight;
+        s.reps = p.reps;
+      }
+      touch();
+      renderLog();
+      const sec = viewLog.querySelector(`.ex[data-i="${i}"]`);
+      enter(sec?.querySelectorAll('.sets .cell') ?? [], { dy: -6, stagger: 25, duration: 220 });
       break;
     }
 
@@ -691,8 +837,8 @@ function celebrateWeek(keys) {
       seg,
       [
         { backgroundColor: '#22272e', color: '#7d858f', transform: 'scale(0.9)' },
-        { backgroundColor: '#3d7bff', color: '#ffffff', transform: 'scale(1.1)', offset: 0.5 },
-        { backgroundColor: '#3d7bff', color: '#ffffff', transform: 'scale(1)' },
+        { backgroundColor: accent(), color: '#ffffff', transform: 'scale(1.1)', offset: 0.5 },
+        { backgroundColor: accent(), color: '#ffffff', transform: 'scale(1)' },
       ],
       { duration: 460, delay: 120 + k * 60 }
     );
@@ -721,7 +867,14 @@ async function save(btn) {
     const oldPhoto = f.photoPath;
     if (f.photoData && !f.photoUploaded) f.photoUploaded = await store.uploadPhoto(state.person, f.photoData);
     const row = { id: f.id, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight };
-    if (f.photoUploaded) row.photo_path = f.photoUploaded;
+    if (f.photoUploaded) {
+      row.photo_path = f.photoUploaded;
+      // Sent when known, or to clear an old photo's distance.
+      if (f.checkinDist != null || f.photoPath) {
+        row.checkin_distance_m = f.checkinDist ?? null;
+        row.checkin_gym = f.checkinGym ?? null;
+      }
+    }
     await store.saveWorkout(row, sets);
     if (f.photoUploaded && oldPhoto && oldPhoto !== f.photoUploaded) store.deletePhoto(oldPhoto).catch(() => {});
     clearDraft(f);
@@ -779,6 +932,7 @@ function renderHistory() {
                 .join('')}
               ${!exercises.length ? `<p class="h-none">${w.photo_path ? 'Check-in photo, no sets logged' : 'Body weight only'}</p>` : ''}
               ${w.photo_path ? `<img class="h-photo" src="${esc(store.photoUrl(w.photo_path))}" alt="Gym check-in photo, ${esc(niceDate(w.date))}" loading="lazy">` : ''}
+              ${w.photo_path ? placeLine(w.checkin_distance_m ?? null, w.checkin_gym) : ''}
               <div class="h-actions">
                 <button type="button" class="pill" data-act="edit" data-id="${w.id}">Edit</button>
                 <button type="button" class="link danger" data-act="delete" data-id="${w.id}">Delete</button>
@@ -832,11 +986,13 @@ viewHistory.addEventListener('click', async (e) => {
 /* ---------- stats ---------- */
 
 // One point is enough: it shows as a single dot, the line grows from the second session.
-function lineChart(points, unit, label) {
+// With `trend` (same x values as points), the points are drawn as loose dots
+// and the trend as the line.
+function lineChart(points, unit, label, { trend = null } = {}) {
   const W = 320;
   const H = 150;
   const [pl, pr, pt, pb] = [36, 10, 12, 24];
-  const ys = points.map((p) => p.y);
+  const ys = [...points, ...(trend ?? [])].map((p) => p.y);
   let min = Math.min(...ys);
   let max = Math.max(...ys);
   if (min === max) {
@@ -851,7 +1007,8 @@ function lineChart(points, unit, label) {
       ? (pl + W - pr) / 2
       : pl + (span ? (dateOf(p.x).getTime() - t0) / span : i / (points.length - 1)) * (W - pl - pr);
   const Y = (y) => pt + (1 - (y - min) / (max - min)) * (H - pt - pb);
-  const xy = points.map((p, i) => [X(p, i), Y(p.y)]);
+  const raw = points.map((p, i) => [X(p, i), Y(p.y)]);
+  const xy = trend && !single ? trend.map((p, i) => [X(p, i), Y(p.y)]) : raw;
   const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
   const area = `${line}L${xy.at(-1)[0].toFixed(1)},${H - pb}L${xy[0][0].toFixed(1)},${H - pb}Z`;
   const [lx, ly] = xy.at(-1);
@@ -865,7 +1022,11 @@ function lineChart(points, unit, label) {
         ? `<text class="chart-value" x="${lx.toFixed(1)}" y="${(ly - 14).toFixed(1)}" text-anchor="middle">${fmt(points[0].y)} ${esc(unit)}</text>`
         : `<path class="chart-area" d="${area}" fill="var(--blue)" opacity="0.12"/>
     <path class="chart-line" d="${line}" pathLength="1" stroke-dasharray="1" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-    ${xy.map(([x, y]) => `<circle class="chart-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--blue)"/>`).join('')}`
+    ${
+      trend
+        ? raw.map(([x, y]) => `<circle class="chart-dot raw" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="var(--muted)" opacity="0.7"/>`).join('')
+        : xy.map(([x, y]) => `<circle class="chart-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--blue)"/>`).join('')
+    }`
     }
     <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="5" fill="var(--blue)" stroke="var(--text)" stroke-width="2"/>
     ${
@@ -875,6 +1036,34 @@ function lineChart(points, unit, label) {
     <text x="${W - pr}" y="${H - 6}" text-anchor="end">${shortDate(points.at(-1).x)}</text>`
     }
   </svg>`;
+}
+
+// Body weight swings 1–2 kg with water and food. The trend smooths that out:
+// each weigh-in moves it part of the way, more the longer since the last one (about a week's memory).
+function weightTrend(points) {
+  let t = points[0].y;
+  let prev = dateOf(points[0].x);
+  return points.map((p, i) => {
+    if (i) {
+      const days = (dateOf(p.x) - prev) / 864e5;
+      t += (1 - Math.exp(-days / 7)) * (p.y - t);
+      prev = dateOf(p.x);
+    }
+    return { x: p.x, y: Math.round(t * 100) / 100 };
+  });
+}
+// kg per week: a straight line fitted through the trend over the last 4 weeks.
+function weeklyRate(trend) {
+  const end = dateOf(trend.at(-1).x);
+  const pts = trend
+    .map((p) => ({ d: (dateOf(p.x) - end) / 864e5, y: p.y }))
+    .filter((p) => p.d >= -28);
+  if (pts.length < 3 || -pts[0].d < 10) return null;
+  const mx = pts.reduce((a, p) => a + p.d, 0) / pts.length;
+  const my = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  const cov = pts.reduce((a, p) => a + (p.d - mx) * (p.y - my), 0);
+  const vx = pts.reduce((a, p) => a + (p.d - mx) ** 2, 0);
+  return vx ? (cov / vx) * 7 : null;
 }
 
 function sparkline(values) {
@@ -896,7 +1085,7 @@ function sparkline(values) {
   const pts = values.map((v, i) => [(i / (values.length - 1)) * (W - 6) + 3, 3 + (1 - (v - min) / (max - min)) * (H - 6)]);
   const [lx, ly] = pts.at(-1);
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
-    <polyline points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline class="spark-line" pathLength="1" stroke-dasharray="1" points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="3" fill="var(--text)"/>
   </svg>`;
 }
@@ -991,6 +1180,48 @@ function exerciseSessions(name) {
   return { sessions, points: [...weeks].map(([x, y]) => ({ x, y })), perWeek: true };
 }
 
+// A stall: no new best for 3+ weeks while still training the exercise.
+// Weight exercises are scored by estimated one-rep max, so more reps at the
+// same weight counts as progress; reps exercises by total reps.
+function stallInfo(name, type, sessions) {
+  if (type === 'cardio' || sessions.length < 3) return null;
+  const score = (s) =>
+    type === 'weight'
+      ? Math.max(...s.sets.map((x) => (x.weight_kg ?? 0) * (1 + (x.reps ?? 0) / 30)))
+      : s.value;
+  let best = -Infinity;
+  let bestIdx = 0;
+  sessions.forEach((s, i) => {
+    const v = score(s);
+    if (v > best + 1e-9) {
+      best = v;
+      bestIdx = i;
+    }
+  });
+  const today = dateOf(todayISO());
+  const weeks = Math.floor((today - dateOf(sessions[bestIdx].date)) / (7 * 864e5));
+  const since = sessions.length - 1 - bestIdx;
+  const recent = (today - dateOf(sessions.at(-1).date)) / 864e5 <= 14;
+  if (weeks < 3 || since < 2 || !recent) return null;
+
+  const def = exDef(name);
+  const alt = def?.note?.match(/^Alternative:\s*(.+)$/i)?.[1];
+  const last = sessions.at(-1).sets;
+  const tips = [];
+  if (type === 'weight') {
+    const w = Math.max(...last.map((x) => x.weight_kg ?? 0));
+    const reps = def?.reps ?? Math.max(...last.map((x) => x.reps ?? 0));
+    tips.push(`Stay at ${fmt(w)} kg and add one rep to each set before adding weight (aim for ${last.length} × ${reps + 1}).`);
+    const step = def?.step ?? (w < 12 ? 1 : 2.5);
+    tips.push(`Take a lighter week at about ${fmt(Math.round((w * 0.9) / step) * step)} kg, then build back up.`);
+  } else {
+    tips.push('Add 2 reps to one set each session until every set has moved up.');
+    tips.push('Slow the reps down: 2 seconds up, 2 seconds down.');
+  }
+  tips.push(alt ? `Swap to ${alt.toLowerCase()} for 3 to 4 weeks.` : 'Check your form and sleep: stalls often come from recovery, not effort.');
+  return { weeks, tips };
+}
+
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function renderStats() {
@@ -998,14 +1229,23 @@ function renderStats() {
   const N = PROGRAM_KEYS.length;
   const { counts, perWeek, perMonth, year, avg, weeksAvg } = workoutCounts();
 
-  let html = `
+  const lastAt = lastWorkoutAt();
+  let html = lastAt
+    ? `<section class="since" data-since="${lastAt}" aria-label="Time since your last workout">
+        <p class="since-label">Since your last workout</p>
+        <div class="since-clock">${['days', 'hours', 'min', 'sec']
+          .map((u) => `<div><b data-unit="${u}">0</b><span>${u}</span></div>`)
+          .join('')}</div>
+      </section>`
+    : '';
+  html += `
     <section class="streak">
-      <div class="streak-num"><b>${trained.streak}</b><span>${trained.streak === 1 ? 'week' : 'weeks'}<br>in a row</span></div>
+      <div class="streak-num"><b data-count="${trained.streak}">${trained.streak}</b><span>${trained.streak === 1 ? 'week' : 'weeks'}<br>in a row</span></div>
       <p>Weeks without a break: every Monday to Sunday with at least one session.${
         trained.best > trained.streak ? ` Your best is ${plural(trained.best, 'week')}.` : ''
       }</p>
       <div class="streak-full">
-        <b>${full.streak}</b>
+        <b data-count="${full.streak}">${full.streak}</b>
         <span>Full program ${full.streak === 1 ? 'week' : 'weeks'} in a row<small>All ${N} sessions in the same week.${
           full.best > full.streak ? ` Best: ${full.best}.` : ''
         }</small></span>
@@ -1021,10 +1261,10 @@ function renderStats() {
     <section class="stat-block">
       <h2>Workouts</h2>
       <dl class="tiles">
-        <div><dt>This week</dt><dd>${counts.week}<small>of ${N}</small></dd></div>
-        <div><dt>This month</dt><dd>${counts.month}</dd></div>
-        <div><dt>In ${year}</dt><dd>${counts.year}</dd></div>
-        <div><dt>All time</dt><dd>${counts.all}</dd></div>
+        <div><dt>This week</dt><dd><span data-count="${counts.week}">${counts.week}</span><small>of ${N}</small></dd></div>
+        <div><dt>This month</dt><dd><span data-count="${counts.month}">${counts.month}</span></dd></div>
+        <div><dt>In ${year}</dt><dd><span data-count="${counts.year}">${counts.year}</span></dd></div>
+        <div><dt>All time</dt><dd><span data-count="${counts.all}">${counts.all}</span></dd></div>
       </dl>
       <h3>Per week</h3>
       <p class="chart-note">Last 12 weeks by week number. The dashed line is the full program, ${N} sessions.${
@@ -1043,14 +1283,24 @@ function renderStats() {
   if (!bw.length) {
     html += `<p class="chart-empty">Log your body weight on the Log tab to start the curve.</p>`;
   } else {
-    const diff = bw.at(-1).y - bw[0].y;
-    html += `<div class="bw-summary"><b>${fmt(bw.at(-1).y)} kg</b>
+    const trend = bw.length >= 3 ? weightTrend(bw) : null;
+    const rate = trend ? weeklyRate(trend) : null;
+    const head = trend ? trend.at(-1).y : bw.at(-1).y;
+    const diff = head - (trend ?? bw)[0].y;
+    const r = rate == null ? null : Math.round(rate * 10) / 10;
+    html += `<div class="bw-summary"><b data-count="${Math.round(head * 10) / 10}" data-decimals="1" data-suffix=" kg">${fmt(Math.round(head * 10) / 10)} kg</b>
       <span>${
         bw.length < 2
           ? 'Log again on another day to see the trend'
-          : `${diff === 0 ? 'Same as' : `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} kg since`} ${shortDate(bw[0].x)}`
+          : `${trend ? 'Trend, ' : ''}${diff === 0 ? 'same as' : `${diff > 0 ? '+' : '−'}${fmt(Math.round(Math.abs(diff) * 10) / 10)} kg since`} ${shortDate(bw[0].x)}`
       }</span></div>
-      ${lineChart(bw, 'kg', 'Body weight over time')}`;
+      ${
+        r != null
+          ? `<p class="bw-rate">${r === 0 ? 'Holding steady over the last 4 weeks' : `About ${r > 0 ? '+' : '−'}${fmt(Math.abs(r))} kg a week over the last 4 weeks`}</p>`
+          : ''
+      }
+      ${lineChart(bw, 'kg', 'Body weight over time', { trend })}
+      ${trend ? '<p class="chart-note">Dots are your weigh-ins, the line is the trend. Latest weigh-in: ' + fmt(bw.at(-1).y) + ' kg.</p>' : ''}`;
   }
   html += `</section>`;
 
@@ -1072,6 +1322,7 @@ function renderStats() {
         const latest = points.at(-1).y;
         const diff = latest - first;
         const open = openName === name;
+        const stall = stallInfo(name, type, sessions);
         const change =
           points.length < 2
             ? `<small class="flat">${weekly ? 'First week' : 'First session'}</small>`
@@ -1080,7 +1331,9 @@ function renderStats() {
               : `<small>${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${unit} since start</small>`;
         return `<li>
           <button type="button" class="xs-head" data-act="stat" data-name="${esc(name)}" aria-expanded="${open}">
-            <span class="xs-name">${esc(name)}<small>${plural(sessions.length, 'session')}${weekly ? ', minutes per week' : ''}</small></span>
+            <span class="xs-name">${esc(name)}<small>${plural(sessions.length, 'session')}${weekly ? ', minutes per week' : ''}</small>${
+              stall ? `<span class="stall">No new best in ${plural(stall.weeks, 'week')}</span>` : ''
+            }</span>
             ${sparkline(points.map((p) => p.y))}
             <span class="xs-val">${fmt(latest)} ${unit}${change}</span>
           </button>
@@ -1089,6 +1342,13 @@ function renderStats() {
               ? `<div class="xs-body">
                 ${lineChart(points, unit, `${name} over time`)}
                 ${points.length < 2 ? `<p class="chart-note">Your next ${weekly ? 'week' : 'session'} draws the line.</p>` : ''}
+                ${
+                  stall
+                    ? `<div class="stall-tip"><h3>Stuck for ${plural(stall.weeks, 'week')}? Try one of these</h3><ul>${stall.tips
+                        .map((t) => `<li>${esc(t)}</li>`)
+                        .join('')}</ul></div>`
+                    : ''
+                }
                 <ul class="xs-sessions">${[...sessions]
                   .reverse()
                   .slice(0, 8)
@@ -1106,6 +1366,71 @@ function renderStats() {
   }
   html += `</section>`;
   viewStats.innerHTML = html;
+  tickSince();
+}
+
+// The latest saved program session (not a weigh-in), by when it was saved.
+function lastWorkoutAt() {
+  let t = null;
+  for (const w of state.workouts) {
+    if (!PROGRAM_KEYS.includes(w.day_key)) continue;
+    const c = Date.parse(w.created_at);
+    if (!Number.isNaN(c) && (t == null || c > t)) t = c;
+  }
+  return t;
+}
+
+// Ticks every second while Stats is visible; a unit that changes rolls in from above.
+function tickSince() {
+  const box = viewStats.querySelector('.since');
+  if (!box || viewStats.hidden) return;
+  let sec = Math.max(0, Math.floor((Date.now() - Number(box.dataset.since)) / 1000));
+  const parts = { days: Math.floor(sec / 86400), hours: Math.floor((sec % 86400) / 3600), min: Math.floor((sec % 3600) / 60), sec: sec % 60 };
+  for (const [u, v] of Object.entries(parts)) {
+    const el = box.querySelector(`[data-unit="${u}"]`);
+    const text = u === 'days' ? String(v) : String(v).padStart(2, '0');
+    if (el.textContent === text) continue;
+    const first = !el.dataset.set;
+    el.textContent = text;
+    el.dataset.set = '1';
+    if (!first) play(el, [{ opacity: 0.2, transform: 'translateY(-35%)' }, { opacity: 1, transform: 'none' }], { duration: 260 });
+  }
+}
+setInterval(tickSince, 1000);
+
+// Opening Stats for the first time: numbers count up, bars grow, lines draw.
+// Once per visit to the app, so it never gets in the way.
+let statsIntroDone = false;
+function statsIntro() {
+  if (statsIntroDone) return;
+  statsIntroDone = true;
+  if (reduceMotion()) return;
+  const ease = (t) => 1 - (1 - t) ** 3;
+  for (const el of viewStats.querySelectorAll('[data-count]')) {
+    const to = Number(el.dataset.count);
+    const dec = Number(el.dataset.decimals ?? 0);
+    const suffix = el.dataset.suffix ?? '';
+    const from = dec ? Math.floor(to * 0.92) : 0;
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / 900);
+      const v = from + (to - from) * ease(t);
+      el.textContent = `${dec ? (Math.round(v * 10 ** dec) / 10 ** dec).toFixed(dec) : Math.round(v)}${suffix}`;
+      if (t < 1) requestAnimationFrame(step);
+      else el.textContent = `${fmt(to)}${suffix}`;
+    };
+    requestAnimationFrame(step);
+  }
+  viewStats.querySelectorAll('.chart.bars').forEach((chart) => {
+    chart.querySelectorAll('rect').forEach((r, i) =>
+      r.animate([{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: 520, delay: 120 + i * 28, easing: EASE, fill: 'backwards' })
+    );
+    enter(chart.querySelectorAll('.bar-val'), { duration: 300, stagger: 28 });
+  });
+  viewStats.querySelectorAll('.chart-line, .spark-line').forEach((l) =>
+    l.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 900, delay: 150, easing: EASE, fill: 'backwards' })
+  );
+  enter(viewStats.querySelectorAll('.streak .seg.done'), { dy: 6, stagger: 50, duration: 300 });
 }
 
 viewStats.addEventListener('click', async (e) => {
@@ -1127,6 +1452,145 @@ viewStats.addEventListener('click', async (e) => {
   }
 });
 
+/* ---------- race: first to RACE.goal sessions wins a Guinness ---------- */
+
+const PINT = `<svg class="pint" viewBox="0 0 40 56" aria-hidden="true">
+  <path d="M6 4h28l-3 48a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3z" fill="#1b100b" stroke="#f4f4f2" stroke-opacity="0.5" stroke-width="1.2"/>
+  <path d="M6.3 8h27.4l-.5 8H6.8z" fill="#efe2c4"/>
+  <path d="M6 4h28l-.3 4H6.3z" fill="#fbf3e1"/>
+</svg>`;
+const firstName = (p) => p.split(' ')[0];
+const other = (p) => PEOPLE.find((x) => x !== p) ?? '';
+
+function renderRace() {
+  if (!state.raceEntries) {
+    viewRace.innerHTML = `<p class="chart-empty">Couldn't load the race. Check your connection and reopen the app.</p>`;
+    return;
+  }
+  const races = runRaces(state.raceEntries, PEOPLE, PROGRAM_KEYS);
+  const cur = races.at(-1);
+  const past = races.slice(0, -1).reverse();
+  const goal = RACE.goal;
+  const [a, b] = PEOPLE;
+  const ca = cur.counts[a];
+  const cb = cur.counts[b];
+  const lead = ca === cb ? null : ca > cb ? a : b;
+  const best = Math.max(ca, cb);
+  const leadText =
+    ca + cb === 0
+      ? `Nobody has scored yet. The first session takes the lead.`
+      : lead
+        ? `${esc(lead)} leads by ${Math.abs(ca - cb)}. ${goal - best} more ${goal - best === 1 ? 'session' : 'sessions'} for the pint.`
+        : `All square at ${ca}. ${goal - ca} to go for each of you.`;
+
+  const lane = (p) => {
+    const n = cur.counts[p];
+    return `<div class="lane t-${teamOf(p)}${lead === p ? ' leading' : ''}" style="--p:${n / goal}" data-person="${esc(p)}">
+      <div class="lane-head"><span class="lane-name">${esc(p)}</span><span class="lane-count"><b>${n}</b>/${goal}</span></div>
+      <div class="track">
+        <div class="track-bar">${Array.from({ length: goal - 1 }, (_, i) => `<i style="left:${((i + 1) / goal) * 100}%"></i>`).join('')}<span class="track-fill"></span></div>
+        <div class="rail"><div class="runner-pos"><span class="runner">${esc(firstName(p)[0])}</span></div></div>
+        ${PINT}
+      </div>
+    </div>`;
+  };
+
+  const lastWin = past[0];
+  let html = '';
+  if (lastWin) {
+    const loser = other(lastWin.winner);
+    html += `<section class="race-won t-${teamOf(lastWin.winner)}">
+      ${PINT}
+      <div><p class="race-won-title">${esc(lastWin.winner)} won race ${lastWin.no}, ${lastWin.counts[lastWin.winner]}–${lastWin.counts[loser]}</p>
+      <p>${esc(loser)} owes ${esc(firstName(lastWin.winner))} a Guinness, at a bar ${esc(firstName(lastWin.winner))} picks.</p></div>
+    </section>`;
+  }
+  html += `
+    <section class="race">
+      <p class="race-no">Race ${cur.no}, counting since ${niceDate(cur.start)}</p>
+      <h1 class="headline race-title"><span class="outline">First</span><span class="fill">to ${goal}</span></h1>
+      <p class="race-prize">The winner gets ${esc(RACE.prize)}.</p>
+      <div class="score" aria-label="Score">
+        <span class="t-${teamOf(a)}"><b data-count="${ca}">${ca}</b><small>${esc(a)}</small></span>
+        <em>vs</em>
+        <span class="t-${teamOf(b)}"><b data-count="${cb}">${cb}</b><small>${esc(b)}</small></span>
+      </div>
+      <p class="race-lead">${leadText}</p>
+      <div class="lanes">${lane(a)}${lane(b)}</div>
+    </section>`;
+
+  const feed = [...cur.log].reverse().slice(0, 8);
+  html += `<section class="stat-block"><h2>Latest points</h2>${
+    feed.length
+      ? `<ul class="race-feed">${feed
+          .map(
+            (e) => `<li class="t-${teamOf(e.person)}"><span class="dot"></span><span><b>${esc(e.person)}</b> ${esc(
+              (dayByKey(e.day_key)?.headline ?? [dayName(e.day_key)]).join(' ')
+            )}</span><time>${niceDate(e.date)}</time></li>`
+          )
+          .join('')}</ul>`
+      : `<p class="chart-empty">Save a session on the Log tab to score the first point.</p>`
+  }</section>`;
+
+  if (past.length) {
+    const wins = Object.fromEntries(PEOPLE.map((p) => [p, past.filter((r) => r.winner === p).length]));
+    html += `<section class="stat-block"><h2>Results</h2>
+      <p class="chart-note">Pints won: ${PEOPLE.map((p) => `${esc(p)} ${wins[p]}`).join(', ')}.</p>
+      <ul class="race-results">${past
+        .map(
+          (r) => `<li class="t-${teamOf(r.winner)}"><span>Race ${r.no}</span><b>${esc(r.winner)}</b><span>${r.counts[r.winner]}–${
+            r.counts[other(r.winner)]
+          }</span><time>${niceDate(r.wonAt.slice(0, 10))}</time></li>`
+        )
+        .join('')}</ul></section>`;
+  }
+  viewRace.innerHTML = html;
+}
+
+// Opening Race: each runner moves from where it stood the last time you looked,
+// so you see what the other one did since. Scores count up the same way.
+function raceIntro() {
+  const SEEN = 'ft.race.seen';
+  let seen = {};
+  try {
+    seen = JSON.parse(localStorage.getItem(SEEN)) || {};
+  } catch {
+    /* first look */
+  }
+  const no = viewRace.querySelector('.race-no')?.textContent ?? '';
+  const now = {};
+  viewRace.querySelectorAll('.lane').forEach((laneEl, k) => {
+    const p = laneEl.dataset.person;
+    const to = Number(getComputedStyle(laneEl).getPropertyValue('--p'));
+    now[p] = to;
+    const from = seen.no === no && seen[p] != null ? Math.min(seen[p], to) : 0;
+    if (from === to || reduceMotion()) return;
+    const opts = { duration: 900 + (to - from) * 600, delay: 150 + k * 120, easing: EASE, fill: 'backwards' };
+    laneEl.querySelector('.runner-pos').animate([{ transform: `translateX(${from * 100}%)` }, { transform: `translateX(${to * 100}%)` }], opts);
+    laneEl.querySelector('.track-fill').animate([{ transform: `scaleX(${from})` }, { transform: `scaleX(${to})` }], opts);
+    laneEl.querySelector('.runner').animate(
+      [{ transform: 'translateY(0)' }, { transform: 'translateY(-5px)' }, { transform: 'translateY(0)' }],
+      { duration: 300, delay: opts.delay, iterations: Math.max(1, Math.round(opts.duration / 300)), easing: 'ease-in-out' }
+    );
+  });
+  if (!reduceMotion()) {
+    for (const el of viewRace.querySelectorAll('.score [data-count]')) {
+      const to = Number(el.dataset.count);
+      const p = el.closest('span').querySelector('small').textContent;
+      const from = seen.no === no && seen[p] != null ? Math.round(Math.min(seen[p], to / RACE.goal) * RACE.goal) : 0;
+      if (from === to) continue;
+      const t0 = performance.now();
+      const step = (t) => {
+        const k = Math.min(1, (t - t0) / 900);
+        el.textContent = String(Math.round(from + (to - from) * (1 - (1 - k) ** 3)));
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+  }
+  localStorage.setItem(SEEN, JSON.stringify({ no, ...now }));
+}
+
 /* ---------- shell ---------- */
 
 let toastTimer;
@@ -1139,15 +1603,27 @@ function toast(msg) {
 }
 
 async function loadWorkouts() {
-  state.workouts = await store.listWorkouts(state.person);
+  const [mine, race] = await Promise.all([
+    store.listWorkouts(state.person),
+    store.listRace().catch((err) => {
+      console.error(err);
+      return null;
+    }),
+  ]);
+  state.workouts = mine;
+  state.raceEntries = race;
 }
 
+// Lasse plays in blue, Audrius in red.
+const teamOf = (person) => (PEOPLE.indexOf(person) === 1 ? 'red' : 'blue');
+
 function renderPerson() {
+  document.documentElement.dataset.team = teamOf(state.person);
   document.querySelectorAll('.who button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.person === state.person)));
 }
 
-const TABS = ['log', 'history', 'stats'];
-const viewOf = (tab) => ({ log: viewLog, history: viewHistory, stats: viewStats })[tab];
+const TABS = ['log', 'history', 'stats', 'race'];
+const viewOf = (tab) => ({ log: viewLog, history: viewHistory, stats: viewStats, race: viewRace })[tab];
 
 function setTab(tab) {
   const prev = state.tab;
@@ -1155,6 +1631,7 @@ function setTab(tab) {
   viewLog.hidden = tab !== 'log';
   viewHistory.hidden = tab !== 'history';
   viewStats.hidden = tab !== 'stats';
+  viewRace.hidden = tab !== 'race';
   document.querySelectorAll('.tabs button').forEach((b) => {
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
@@ -1167,6 +1644,11 @@ function setTab(tab) {
     const dir = Math.sign(TABS.indexOf(tab) - TABS.indexOf(prev));
     enter([viewOf(tab)], { dx: dir * 24, duration: 280 });
   }
+  if (tab === 'stats') {
+    tickSince();
+    statsIntro();
+  }
+  if (tab === 'race') raceIntro();
 }
 
 function renderAll() {
@@ -1174,6 +1656,8 @@ function renderAll() {
   renderLog();
   renderHistory();
   renderStats();
+  renderRace();
+  if (state.tab === 'race') raceIntro();
 }
 
 async function switchPerson(person) {
@@ -1198,6 +1682,7 @@ async function loadOrFail() {
       <button type="button" class="pill" id="retry">Try again</button></div>`;
     viewHistory.innerHTML = '';
     viewStats.innerHTML = '';
+    viewRace.innerHTML = '';
     $('#retry').addEventListener('click', loadOrFail);
   }
 }

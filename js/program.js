@@ -11,6 +11,7 @@
 //   reps     target reps per set (leave out to pick them the first time)
 //   minutes  target minutes for cardio
 //   note     optional short line shown under the name
+//   step     kg to add when the app suggests going up (default: 2.5 kg, or 1 kg under 12 kg)
 //
 // Each day has a `headline`: the two lines of the big title on the Log tab.
 
