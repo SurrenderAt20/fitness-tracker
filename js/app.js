@@ -18,6 +18,33 @@ const niceDate = (iso) =>
 const dayByKey = (k) => DAYS.find((d) => d.key === k);
 const dayName = (k) => dayByKey(k)?.name ?? k;
 
+/* ---------- exercise types: weight (kg × reps), reps (reps only), cardio (minutes) ---------- */
+
+function exDef(name) {
+  for (const d of DAYS) {
+    const e = d.exercises.find((x) => x.name === name);
+    if (e) return e;
+  }
+  return null;
+}
+const typeOf = (name) => exDef(name)?.type ?? 'weight';
+const targetOf = (def) => {
+  if (!def) return '';
+  if (def.type === 'cardio') return `${def.minutes} min`;
+  return def.reps ? `${def.sets} × ${def.reps}` : `${def.sets} sets`;
+};
+// Cardio keeps its minutes in `reps`, so the database needs no extra column.
+const defaultSets = (def) =>
+  def?.type === 'cardio'
+    ? [{ weight: null, reps: def.minutes ?? null }]
+    : Array.from({ length: def?.sets ?? 3 }, () => ({ weight: null, reps: def?.reps ?? null }));
+const setText = (type, weight, reps) => {
+  if (type === 'cardio') return `${reps ?? '–'} min`;
+  if (type === 'reps') return `${reps ?? '–'} reps`;
+  return `${weight == null ? '–' : fmt(weight)} × ${reps ?? '–'}`;
+};
+const isComplete = (type, s) => (type === 'weight' ? s.weight != null && s.reps != null : s.reps != null);
+
 const savedPerson = localStorage.getItem('ft.person');
 const state = {
   person: PEOPLE.includes(savedPerson) ? savedPerson : PEOPLE[0],
@@ -77,10 +104,10 @@ function buildForm(date, dayKey) {
     bodyWeight: null,
     exercises: day.exercises.map((ex) => {
       const last = lastSets(ex.name, date, null);
-      const sets = last
-        ? last.map((s) => ({ weight: s.weight_kg, reps: s.reps }))
-        : Array.from({ length: ex.sets }, () => ({ weight: null, reps: ex.reps }));
-      return { name: ex.name, target: `${ex.sets} × ${ex.reps}`, sets, skipped: false };
+      // Cardio always starts from the day's target; the same bike is 30 or 60 min depending on the day.
+      const sets =
+        last && ex.type !== 'cardio' ? last.map((s) => ({ weight: s.weight_kg, reps: s.reps })) : defaultSets(ex);
+      return { name: ex.name, type: ex.type ?? 'weight', note: ex.note, target: targetOf(ex), sets, skipped: false };
     }),
   };
 }
@@ -95,12 +122,26 @@ function formFromWorkout(w) {
     exercises: exerciseOrder(w.day_key, w.sets).map((name) => {
       const def = day.exercises.find((e) => e.name === name);
       const logged = w.sets.filter((s) => s.exercise === name).sort((a, b) => a.set_no - b.set_no);
-      const sets = logged.length
-        ? logged.map((s) => ({ weight: s.weight_kg, reps: s.reps }))
-        : Array.from({ length: def?.sets ?? 3 }, () => ({ weight: null, reps: def?.reps ?? null }));
-      return { name, target: def ? `${def.sets} × ${def.reps}` : '', sets, skipped: !logged.length };
+      const sets = logged.length ? logged.map((s) => ({ weight: s.weight_kg, reps: s.reps })) : defaultSets(def);
+      return { name, type: typeOf(name), note: def?.note, target: targetOf(def), sets, skipped: !logged.length };
     }),
   };
+}
+
+function setRow(ex, s, i, j) {
+  const repsCell = (unit, label) =>
+    `<button type="button" class="cell${s.reps == null ? ' empty' : ''}" data-act="reps" data-i="${i}" data-j="${j}"
+      aria-label="${esc(ex.name)} ${label}">${s.reps == null ? unit : `${s.reps}<small>${unit}</small>`}</button>`;
+
+  if (ex.type === 'cardio') return `<li class="solo">${repsCell('min', 'minutes')}</li>`;
+  if (ex.type === 'reps') return `<li class="single"><span class="n">${j + 1}</span>${repsCell('reps', `set ${j + 1} reps`)}</li>`;
+  return `<li>
+    <span class="n">${j + 1}</span>
+    <button type="button" class="cell${s.weight == null ? ' empty' : ''}" data-act="weight" data-i="${i}" data-j="${j}"
+      aria-label="${esc(ex.name)} set ${j + 1} weight">${s.weight == null ? 'kg' : `${fmt(s.weight)}<small>kg</small>`}</button>
+    <span class="x" aria-hidden="true">×</span>
+    ${repsCell('reps', `set ${j + 1} reps`)}
+  </li>`;
 }
 
 function renderLog() {
@@ -130,27 +171,19 @@ function renderLog() {
     html += `
       <section class="ex${ex.skipped ? ' skipped' : ''}">
         <header><h2>${esc(ex.name)}</h2><span class="target">${esc(ex.target)}</span></header>
+        ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
         <p class="last">${
-          last
-            ? `Last time: ${last.map((s) => `${s.weight_kg == null ? '–' : fmt(s.weight_kg)} × ${s.reps ?? '–'}`).join(', ')}`
-            : 'First time logging this'
+          last ? `Last time: ${last.map((s) => setText(ex.type, s.weight_kg, s.reps)).join(', ')}` : 'First time logging this'
         }</p>
         <ol class="sets">
-          ${ex.sets
-            .map(
-              (s, j) => `<li>
-                <span class="n">${j + 1}</span>
-                <button type="button" class="cell${s.weight == null ? ' empty' : ''}" data-act="weight" data-i="${i}" data-j="${j}"
-                  aria-label="${esc(ex.name)} set ${j + 1} weight">${s.weight == null ? 'kg' : `${fmt(s.weight)}<small>kg</small>`}</button>
-                <span class="x" aria-hidden="true">×</span>
-                <button type="button" class="cell${s.reps == null ? ' empty' : ''}" data-act="reps" data-i="${i}" data-j="${j}"
-                  aria-label="${esc(ex.name)} set ${j + 1} reps">${s.reps == null ? 'reps' : `${s.reps}<small>reps</small>`}</button>
-              </li>`
-            )
-            .join('')}
+          ${ex.sets.map((s, j) => setRow(ex, s, i, j)).join('')}
         </ol>
         <div class="ex-foot">
-          <button type="button" class="pill" data-act="sets" data-i="${i}">${ex.sets.length} ${ex.sets.length === 1 ? 'set' : 'sets'}</button>
+          ${
+            ex.type === 'cardio'
+              ? '<span></span>'
+              : `<button type="button" class="pill" data-act="sets" data-i="${i}">${ex.sets.length} ${ex.sets.length === 1 ? 'set' : 'sets'}</button>`
+          }
           <button type="button" class="link" data-act="skip" data-i="${i}">${ex.skipped ? 'Include' : 'Skip today'}</button>
         </div>
       </section>`;
@@ -221,14 +254,15 @@ viewLog.addEventListener('click', async (e) => {
     }
 
     case 'reps': {
+      const cardio = ex.type === 'cardio';
       const r = await openPicker({
-        title: `${ex.name}, set ${j + 1}`,
-        unit: 'reps',
-        min: 0,
-        max: 100,
+        title: cardio ? ex.name : `${ex.name}, set ${j + 1}`,
+        unit: cardio ? 'min' : 'reps',
+        min: cardio ? 1 : 0,
+        max: cardio ? 300 : 100,
         step: 1,
         value: ex.sets[j].reps,
-        start: ex.sets[j - 1]?.reps ?? 8,
+        start: ex.sets[j - 1]?.reps ?? (cardio ? 30 : 10),
       });
       if (r) {
         ex.sets[j].reps = r.value;
@@ -265,12 +299,12 @@ async function save(btn) {
   for (const ex of f.exercises) {
     if (ex.skipped) continue;
     ex.sets.forEach((s, j) => {
-      if (s.weight == null || s.reps == null) return;
-      sets.push({ exercise: ex.name, set_no: j + 1, weight_kg: s.weight, reps: s.reps });
+      if (!isComplete(ex.type, s)) return;
+      sets.push({ exercise: ex.name, set_no: j + 1, weight_kg: ex.type === 'weight' ? s.weight : null, reps: s.reps });
     });
   }
   if (!sets.length && f.bodyWeight == null) {
-    toast(f.dayKey === WEIGH_IN.key ? 'Add your body weight first.' : 'Add a weight to at least one set first.');
+    toast(f.dayKey === WEIGH_IN.key ? 'Add your body weight first.' : 'Fill in at least one set first.');
     return;
   }
   btn.disabled = true;
@@ -322,7 +356,7 @@ function renderHistory() {
                   (name) => `<div class="h-ex"><span class="h-name">${esc(name)}</span><span class="h-sets">${w.sets
                     .filter((s) => s.exercise === name)
                     .sort((a, b) => a.set_no - b.set_no)
-                    .map((s) => `<span>${s.weight_kg == null ? '–' : fmt(s.weight_kg)} × ${s.reps ?? '–'}</span>`)
+                    .map((s) => `<span>${setText(typeOf(name), s.weight_kg, s.reps)}</span>`)
                     .join('')}</span></div>`
                 )
                 .join('')}

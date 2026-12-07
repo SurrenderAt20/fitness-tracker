@@ -115,7 +115,7 @@ main {
 
 .days {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   margin: 14px 0;
 }
@@ -214,6 +214,21 @@ main {
   gap: 8px;
   align-items: center;
   margin-bottom: 6px;
+}
+.sets li.single {
+  grid-template-columns: 24px 1fr;
+}
+.sets li.solo {
+  grid-template-columns: 1fr;
+}
+.note {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--rubber);
+}
+.note + .last {
+  margin-top: 2px;
 }
 .n {
   font: 600 20px/1 var(--cond);
