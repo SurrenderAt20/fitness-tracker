@@ -11,12 +11,15 @@
 //   reps     target reps per set (leave out to pick them the first time)
 //   minutes  target minutes for cardio
 //   note     optional short line shown under the name
+//
+// Each day has a `headline`: the two lines of the big title on the Log tab.
 
 export const PROGRAM = {
   name: 'Upper / Lower + core / Cardio / Upper / Lower + core',
   days: [
     {
       key: 'U1',
+      headline: ['Upper', 'One'],
       name: 'Upper',
       exercises: [
         { name: 'Incline dumbbell press', sets: 4, reps: 8 },
@@ -29,6 +32,7 @@ export const PROGRAM = {
     },
     {
       key: 'L1',
+      headline: ['Lower', '+ Core'],
       name: 'Lower + core',
       exercises: [
         { name: 'Standing kettlebell pullovers', sets: 4 },
@@ -40,11 +44,13 @@ export const PROGRAM = {
     },
     {
       key: 'C',
+      headline: ['Cardio', 'Day'],
       name: 'Cardio',
       exercises: [{ name: 'Cardio bike', type: 'cardio', minutes: 60 }],
     },
     {
       key: 'U2',
+      headline: ['Upper', 'Two'],
       name: 'Upper',
       exercises: [
         { name: 'Bench press', sets: 4, reps: 6 },
@@ -57,6 +63,7 @@ export const PROGRAM = {
     },
     {
       key: 'L2',
+      headline: ['Lower', '+ Core'],
       name: 'Lower + core',
       exercises: [
         { name: 'Standing kettlebell pullovers', sets: 4 },
@@ -71,4 +78,4 @@ export const PROGRAM = {
 };
 
 // A day with no exercises, for logging body weight only.
-export const WEIGH_IN = { key: 'W', name: 'Weigh-in', exercises: [] };
+export const WEIGH_IN = { key: 'W', name: 'Weigh-in', headline: ['Weigh', 'In'], exercises: [] };
