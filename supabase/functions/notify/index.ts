@@ -1,6 +1,8 @@
 // Sends the Fitness Tracker's push notifications. The database calls it after each new workout
 // ({"kind":"workout"}) and once a day ({"kind":"nudge"}). It reads the database itself and only sends
 // what hasn't been sent yet, so calling it again, or by anyone, never sends anything twice.
+// {"kind":"test","person":"Lasse"} sends a test message, only to phones that turned notifications on
+// within the last 30 minutes, to check a new setup.
 //
 // Needs one secret in Supabase: VAPID_PRIVATE_KEY (Edge Functions → Secrets).
 // Turn OFF "Verify JWT" for this function, because the database calls it without a login.
@@ -17,8 +19,17 @@ const APP = 'https://surrenderat20.github.io/fitness-tracker/';
 const VAPID_PUBLIC_KEY = 'BOjMYbOcus6j1HJyWic68mkfR_Lu0gAO8wqXf_HhWjAEPbJ8GYc4VlXV7RNQfYybp7DPyAvw39fCM2F__-j3rVw';
 const NUDGE_AFTER_DAYS = 3;
 
-webpush.setVapidDetails(APP, VAPID_PUBLIC_KEY, Deno.env.get('VAPID_PRIVATE_KEY') ?? '');
-const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+// The database's own key when Supabase provides it; the app's public key also works, as the app has no login.
+const DB_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_ANON_KEY') || '';
+const sb = createClient(Deno.env.get('SUPABASE_URL') ?? '', DB_KEY);
+let vapidReady = false;
+function setUp() {
+  if (vapidReady) return;
+  const key = (Deno.env.get('VAPID_PRIVATE_KEY') ?? '').trim();
+  if (!key) throw new Error('The secret VAPID_PRIVATE_KEY is missing (Edge Functions → Secrets).');
+  webpush.setVapidDetails(APP, VAPID_PUBLIC_KEY, key);
+  vapidReady = true;
+}
 
 type Workout = { id: string; person: string; date: string; day_key: string; created_at: string; notified_at: string | null };
 type Race = { no: number; start: string; counts: Record<string, number>; winner: string | null; wonAt: string | null };
@@ -109,11 +120,26 @@ async function nudge(all: Workout[]) {
   }
 }
 
+async function test(person: string) {
+  const recent = (s: any) => Date.now() - t(s.created_at) < 30 * 60 * 1000;
+  return send(person, { title: 'Notifications work', body: `This phone gets the race news for ${person}.`, tag: 'test', url: './#race' }, recent);
+}
+
 Deno.serve(async (req) => {
-  const { kind } = await req.json().catch(() => ({}));
-  const { data, error } = await sb.from('workouts').select('id, person, date, day_key, created_at, notified_at');
-  if (error) return new Response(error.message, { status: 500 });
-  if (kind === 'nudge') await nudge(data as Workout[]);
-  else await announce(data as Workout[]);
-  return Response.json({ ok: true });
+  try {
+    setUp();
+    const { kind, person } = await req.json().catch(() => ({}));
+    if (kind === 'test') {
+      if (!PEOPLE.includes(person)) return Response.json({ error: 'person must be one of ' + PEOPLE.join(', ') }, { status: 400 });
+      return Response.json({ ok: true, sent: (await test(person)).length });
+    }
+    const { data, error } = await sb.from('workouts').select('id, person, date, day_key, created_at, notified_at');
+    if (error) throw new Error(`Reading workouts: ${error.message}`);
+    if (kind === 'nudge') await nudge(data as Workout[]);
+    else await announce(data as Workout[]);
+    return Response.json({ ok: true });
+  } catch (err: any) {
+    console.error(err);
+    return Response.json({ error: String(err?.message ?? err) }, { status: 500 });
+  }
 });
