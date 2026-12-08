@@ -23,7 +23,7 @@
   --surface-2: #22272e;
   --line: #2a2f36;
   --text: #f4f4f2;
-  --muted: #7d858f;
+  --muted: #8a929c; /* 4.5:1 or more on every surface */
   --blue: #3d7bff;
   --blue-soft: rgb(61 123 255 / 0.16);
   --blue-text: #8fb3ff;
@@ -106,7 +106,7 @@ button {
   border: 0;
   background: transparent;
   border-radius: 999px;
-  min-height: 40px;
+  min-height: 44px;
   font: italic 800 19px/1 var(--cond);
   letter-spacing: 0.01em;
   color: var(--muted);
@@ -140,7 +140,7 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 40px;
+  min-height: 44px;
   font-size: 15px;
   font-weight: 500;
   color: var(--muted);
@@ -152,6 +152,7 @@ main {
   width: 100%;
   opacity: 0;
   cursor: pointer;
+  font-size: 16px; /* under 16 px, Safari on iPhone zooms in on tap */
 }
 .today-date:focus-within {
   outline: 2px solid var(--blue);
@@ -160,7 +161,7 @@ main {
 }
 .weighin {
   appearance: none;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 2px;
   background: none;
   border: 0;
@@ -206,7 +207,7 @@ main {
   border-radius: 8px;
   background: var(--surface-2);
   color: var(--muted);
-  font: italic 800 18px/1 var(--cond);
+  font: italic 800 19px/1 var(--cond); /* 19 px bold counts as large text: white on the team colours stays readable */
 }
 span.seg {
   display: flex;
@@ -486,19 +487,19 @@ span.seg {
 }
 .sets li {
   display: grid;
-  grid-template-columns: 40px 1fr 14px 1fr;
+  grid-template-columns: 44px 1fr 14px 1fr;
   gap: 8px;
   align-items: center;
   margin-bottom: 6px;
 }
 .sets li.single,
 .sets li.solo {
-  grid-template-columns: 40px 1fr;
+  grid-template-columns: 44px 1fr;
 }
 .check {
   appearance: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -606,7 +607,7 @@ span.seg {
 }
 .pill {
   appearance: none;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 16px;
   background: var(--surface-2);
   border: 0;
@@ -615,7 +616,8 @@ span.seg {
 }
 .link {
   appearance: none;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 4px;
   background: none;
   border: 0;
@@ -1681,7 +1683,7 @@ span.seg {
   color: #ffc46b;
 }
 .pint-status .link {
-  min-height: 32px;
+  min-height: 44px;
   font-size: 13px;
 }
 .pint-status img {
@@ -1704,7 +1706,7 @@ span.seg {
 }
 .rec-toggle button {
   appearance: none;
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
@@ -2028,7 +2030,7 @@ span.seg {
   border-radius: 8px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   text-align: center;
 }
 .tm-weeks li.done {
@@ -2074,7 +2076,6 @@ span.seg {
   left: 0;
   border-radius: 6px;
   background: var(--blue);
-  transition: width 400ms var(--ease-out);
 }
 .msets li.low .ms-fill {
   background: var(--blue-soft);

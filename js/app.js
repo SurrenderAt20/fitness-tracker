@@ -994,7 +994,7 @@ function celebrateWeek(keys) {
     play(
       seg,
       [
-        { backgroundColor: '#22272e', color: '#7d858f', transform: 'scale(0.9)' },
+        { backgroundColor: '#22272e', color: '#8a929c', transform: 'scale(0.9)' },
         { backgroundColor: accent(), color: '#ffffff', transform: 'scale(1.1)', offset: 0.5 },
         { backgroundColor: accent(), color: '#ffffff', transform: 'scale(1)' },
       ],
