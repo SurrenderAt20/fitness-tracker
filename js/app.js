@@ -8,7 +8,7 @@ const { createStore, newId } = await import(`./store.js${V}`);
 const { openPicker } = await import(`./picker.js${V}`);
 const { takePhoto } = await import(`./camera.js${V}`);
 const { PUREGYM_DK } = await import(`./puregym.js${V}`);
-const { RACE, runRaces } = await import(`./race.js${V}`);
+const { RACE, runRaces, TEAM, teamWeeks } = await import(`./race.js${V}`);
 const { PEOPLE } = config;
 
 const DAYS = [...PROGRAM.days, WEIGH_IN];
@@ -277,6 +277,38 @@ function bestBefore(name, type, date, excludeId) {
   }
   return best;
 }
+
+// Records (PRs). A set beats another when it is heavier, or as heavy with more reps; for reps
+// exercises, when it has more reps. Cardio has no records. Sets are in the database shape.
+function beats(type, a, b) {
+  if (!b) return true;
+  return type === 'weight' ? a.weight_kg > b.weight_kg || (a.weight_kg === b.weight_kg && a.reps > b.reps) : a.reps > b.reps;
+}
+function topSet(type, sets) {
+  let best = null;
+  for (const s of sets) {
+    if (s.reps == null || (type === 'weight' && s.weight_kg == null)) continue;
+    if (beats(type, s, best)) best = s;
+  }
+  return best;
+}
+// The records a workout set: each exercise whose best set beats every earlier session of that person.
+// The first time an exercise is logged is not a record.
+function recordsIn(w, history) {
+  const earlier = history.filter(
+    (x) => x.id !== w.id && (x.date < w.date || (x.date === w.date && String(x.created_at) < String(w.created_at)))
+  );
+  const out = [];
+  for (const name of new Set(w.sets.map((s) => s.exercise))) {
+    const type = typeOf(name);
+    if (type === 'cardio') continue;
+    const top = topSet(type, w.sets.filter((s) => s.exercise === name));
+    const prev = topSet(type, earlier.flatMap((x) => x.sets.filter((s) => s.exercise === name)));
+    if (top && prev && beats(type, top, prev)) out.push({ name, type, top, prev });
+  }
+  return out;
+}
+const recordText = (type, s) => (type === 'weight' ? `${fmt(s.weight_kg)} kg × ${s.reps}` : `${s.reps} reps`);
 
 function lastBodyWeight() {
   return state.workouts.find((w) => w.body_weight_kg != null)?.body_weight_kg ?? null;
@@ -971,6 +1003,41 @@ function celebrateWeek(keys) {
   });
 }
 
+// New records after a save: a card with each record and the one it beat. Tap or wait to close it.
+function celebrateRecords(records) {
+  document.querySelector('.pr-pop')?.remove();
+  const el = document.createElement('div');
+  el.className = 'pr-pop';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="pr-card">
+    <span class="pr-star">${ICON_STAR}</span>
+    <p class="pr-title">${records.length === 1 ? 'New PR' : `${records.length} new PRs`}</p>
+    <ul>${records
+      .map((r) => `<li><span>${esc(r.name)}</span><b>${recordText(r.type, r.top)}</b><small>Was ${recordText(r.type, r.prev)}</small></li>`)
+      .join('')}</ul>
+  </div>`;
+  document.body.append(el);
+  const card = el.firstElementChild;
+  play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+  play(card, [{ opacity: 0, transform: 'scale(0.9)' }, { opacity: 1, transform: 'scale(1.04)', offset: 0.6 }, { opacity: 1, transform: 'scale(1)' }], {
+    duration: 420,
+  });
+  play(card.querySelector('.pr-star'), [{ transform: 'scale(0.4) rotate(-40deg)' }, { transform: 'scale(1.25) rotate(8deg)', offset: 0.6 }, { transform: 'scale(1) rotate(0)' }], {
+    duration: 520,
+    delay: 120,
+  });
+  let gone = false;
+  const close = () => {
+    if (gone) return;
+    gone = true;
+    const a = play(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards', easing: 'ease-in' });
+    if (a) a.finished.then(() => el.remove(), () => el.remove());
+    else el.remove();
+  };
+  el.addEventListener('click', close);
+  setTimeout(close, 4500);
+}
+
 async function save(btn) {
   const f = state.form;
   const sets = [];
@@ -1003,6 +1070,8 @@ async function save(btn) {
       row.checkin_gym = f.checkinGym ?? null;
     }
   }
+  // Records are celebrated when a workout is first saved, not when an old one is edited.
+  const records = wasUpdate ? [] : recordsIn({ ...row, created_at: row.created_at ?? new Date().toISOString(), sets }, state.workouts);
   const swaps = Object.fromEntries(f.exercises.filter((x) => !x.skipped && x.orig && x.orig !== x.name).map((x) => [x.name, x.orig]));
   try {
     const all = readJson(SWAPS, {});
@@ -1038,6 +1107,7 @@ async function save(btn) {
     const weekNow = doneInWeek(f.date);
     const fullNow = !isFullWeek(weekBefore) && isFullWeek(weekNow);
     celebrateWeek(fullNow ? PROGRAM_KEYS : [...weekNow].filter((k) => !weekBefore.has(k)));
+    if (records.length) celebrateRecords(records);
     if (fullNow) {
       const { streak } = streakInfo().full;
       toast(`Week complete. ${streak} full ${streak === 1 ? 'week' : 'weeks'} in a row`);
@@ -1064,6 +1134,10 @@ function renderHistory() {
       </div>${exportBox()}`;
     return;
   }
+  // The set that made each record, to mark it with "PR".
+  const prSets = new Set(
+    state.workouts.flatMap((w) => recordsIn(w, state.workouts).map((r) => r.top))
+  );
   viewHistory.innerHTML = `<ul class="hist">${state.workouts
     .map((w) => {
       const open = state.openId === w.id;
@@ -1082,7 +1156,7 @@ function renderHistory() {
                   (name) => `<div class="h-ex"><span class="h-name">${esc(name)}</span><span class="h-sets">${w.sets
                     .filter((s) => s.exercise === name)
                     .sort((a, b) => a.set_no - b.set_no)
-                    .map((s) => `<span>${setText(typeOf(name), s.weight_kg, s.reps)}</span>`)
+                    .map((s) => `<span${prSets.has(s) ? ' class="pr"' : ''}>${setText(typeOf(name), s.weight_kg, s.reps)}${prSets.has(s) ? '<em>PR</em>' : ''}</span>`)
                     .join('')}</span></div>`
                 )
                 .join('')}
@@ -1448,6 +1522,53 @@ function stallInfo(name, type, sessions) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+// Hard sets per muscle group in a week (Monday to Sunday) for the person shown. A set counts as one
+// for the exercise's muscle and as half for each group in its `also`. Cardio doesn't count.
+const MUSCLE_ZONE = [10, 20];
+function muscleSets(monday) {
+  const end = isoOf(new Date(dateOf(monday).getTime() + 7 * 86400000));
+  const out = Object.fromEntries(Object.keys(MUSCLES).filter((m) => m !== 'cardio').map((m) => [m, 0]));
+  for (const w of state.workouts) {
+    if (w.date < monday || w.date >= end) continue;
+    for (const st of w.sets) {
+      const def = exDef(st.exercise);
+      if (!def?.muscle || !(def.muscle in out) || st.reps == null) continue;
+      out[def.muscle] += 1;
+      for (const m of def.also ?? []) if (m in out) out[m] += 0.5;
+    }
+  }
+  return out;
+}
+
+function muscleSetsHtml() {
+  const monday = weekStart(todayISO());
+  const now = muscleSets(monday);
+  const last = muscleSets(isoOf(new Date(dateOf(monday).getTime() - 7 * 86400000)));
+  const [lo, hi] = MUSCLE_ZONE;
+  const top = Math.max(hi + 4, ...Object.values(now), ...Object.values(last));
+  const pc = (v) => `${(v / top) * 100}%`;
+  const rows = Object.keys(now)
+    .map((m) => {
+      const n = now[m];
+      const l = last[m];
+      const zone = n >= hi ? 'high' : n >= lo ? 'in' : 'low';
+      return `<li class="${zone}">
+        <span class="ms-name">${esc(MUSCLES[m])}</span>
+        <span class="ms-bar"><i class="ms-zone" style="left:${pc(lo)};width:${pc(hi - lo)}"></i><i class="ms-fill" style="width:${pc(n)}"></i>${
+          l ? `<i class="ms-last" style="left:${pc(l)}"></i>` : ''
+        }</span>
+        <b>${fmt(n)}</b>
+        <small>${l ? `${fmt(l)} last wk` : ''}</small>
+      </li>`;
+    })
+    .join('');
+  return `<section class="stat-block msets-block">
+    <h2>Sets per muscle</h2>
+    <p class="chart-note">Hard sets this week, Monday to Sunday. Research points to about ${lo} to ${hi} a week per muscle for growth: that is the shaded band. A press counts half a set for shoulders, a row half for rear delts. The thin line marks last week.</p>
+    <ul class="msets">${rows}</ul>
+  </section>`;
+}
+
 function renderStats() {
   const { trained, full, thisWeek } = streakInfo();
   const N = PROGRAM_KEYS.length;
@@ -1497,6 +1618,8 @@ function renderStats() {
       <h3>Per month in ${year}</h3>
       ${barChart(perMonth, `Workouts per month in ${year}`, { floor: N * 2 })}
     </section>`;
+
+  html += muscleSetsHtml();
 
   // Body weight: one point per day, the latest entry of that day.
   const byDate = new Map();
@@ -1685,6 +1808,56 @@ const PINT = `<svg class="pint" viewBox="0 0 40 56" aria-hidden="true">
 const firstName = (p) => p.split(' ')[0];
 const other = (p) => PEOPLE.find((x) => x !== p) ?? '';
 
+// Team Guinness: both of you reach TEAM.goal sessions in the same week.
+function teamHtml() {
+  const today = todayISO();
+  const t = teamWeeks(state.everyone, PEOPLE, PROGRAM_KEYS, today);
+  const cur = t.current;
+  const goal = TEAM.goal;
+  const every = TEAM.pintEvery;
+  // Days left this week, today included (Sunday: 1).
+  const left = 7 - ((dateOf(today).getDay() + 6) % 7);
+  const short = PEOPLE.filter((p) => cur.counts[p] < goal);
+  const toPint = every - (t.streak % every);
+  let status;
+  if (cur.done) {
+    status = t.streak % every === 0 ? `Team week done: ${t.streak} in a row. That's a Guinness together.` : `Team week done. ${plural(toPint, 'more team week')} in a row for a Guinness together.`;
+  } else {
+    const need = short.map((p) => `${esc(p)} ${goal - cur.counts[p]}`).join(', ');
+    status = `Still to go: ${need}. ${left === 1 ? 'Last day' : `${left} days left`} this week.`;
+  }
+  const row = (p) => {
+    const n = cur.counts[p];
+    return `<li class="t-${teamOf(p)}${n >= goal ? ' done' : ''}">
+      <span class="tm-name">${esc(p)}</span>
+      <span class="tm-dots" aria-label="${n} of ${goal} sessions">${Array.from({ length: goal }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}${
+        n > goal ? `<small>+${n - goal}</small>` : ''
+      }</span>
+      <b>${Math.min(n, goal)}/${goal}</b>
+    </li>`;
+  };
+  const past = t.weeks.slice(-8);
+  return `<section class="stat-block team${cur.done ? ' won' : ''}">
+    <h2>Team Guinness</h2>
+    <p class="chart-note">Both of you train ${goal} times in the same week, Monday to Sunday. ${every} team weeks in a row and you have earned a Guinness together.</p>
+    <div class="tm-streak"><b data-count="${t.streak}">${t.streak}</b><span>team ${t.streak === 1 ? 'week' : 'weeks'} in a row${
+      t.best > t.streak ? `<small>Best: ${t.best}</small>` : ''
+    }</span></div>
+    <ul class="tm-rows">${PEOPLE.map(row).join('')}</ul>
+    <p class="tm-status">${status}</p>
+    ${
+      past.length > 1
+        ? `<ol class="tm-weeks" aria-label="Team weeks so far">${past
+            .map((w, i) => {
+              const now = i === past.length - 1;
+              return `<li class="${w.done ? 'done' : ''}${now ? ' now' : ''}" title="Week of ${shortDate(w.start)}"><span>${now ? 'Now' : shortDate(w.start)}</span></li>`;
+            })
+            .join('')}</ol>`
+        : ''
+    }
+  </section>`;
+}
+
 function renderRace() {
   if (!state.everyone) {
     viewRace.innerHTML = `<p class="chart-empty">Couldn't load the race. Check your connection and reopen the app.</p>`;
@@ -1749,6 +1922,8 @@ function renderRace() {
       <p class="race-lead">${leadText}</p>
       <div class="lanes">${lane(a)}${lane(b)}</div>
     </section>`;
+
+  html += teamHtml();
 
   const feed = [...cur.log].reverse().slice(0, 8);
   html += `<section class="stat-block"><h2>Latest points</h2>${

@@ -14,6 +14,8 @@
 //   step     kg to add when the app suggests going up (default: 2.5 kg, or 1 kg under 12 kg)
 //   muscle   the muscle group (a key of MUSCLES). The Swap button on the Log tab offers the
 //            other exercises of the same group: the program's own and those in ALTERNATIVES.
+//   also     other muscle groups the exercise works hard too. In "Sets per muscle" on the Stats tab
+//            a set counts as one for `muscle` and as half for each of these.
 //
 // Each day has a `headline`: the two lines of the big title on the Log tab.
 
@@ -25,9 +27,9 @@ export const PROGRAM = {
       headline: ['Upper', 'One'],
       name: 'Upper',
       exercises: [
-        { name: 'Incline dumbbell press', sets: 4, reps: 8, muscle: 'chest' },
+        { name: 'Incline dumbbell press', sets: 4, reps: 8, muscle: 'chest', also: ['shoulders'] },
         { name: 'Lateral raises', sets: 3, reps: 12, muscle: 'shoulders' },
-        { name: 'Plate loaded upper back machine', sets: 3, reps: 10, muscle: 'back' },
+        { name: 'Plate loaded upper back machine', sets: 3, reps: 10, muscle: 'back', also: ['rear-delts'] },
         { name: 'Pec deck machine', sets: 3, reps: 10, muscle: 'chest' },
         { name: 'Shoulder press', sets: 3, reps: 10, muscle: 'shoulders' },
         { name: 'Lat pulldown (wide)', sets: 3, reps: 10, muscle: 'back' },
@@ -56,11 +58,11 @@ export const PROGRAM = {
       headline: ['Upper', 'Two'],
       name: 'Upper',
       exercises: [
-        { name: 'Bench press', sets: 4, reps: 6, muscle: 'chest' },
-        { name: 'Incline press machine', sets: 4, reps: 8, muscle: 'chest', note: 'Alternative: incline dumbbell press' },
+        { name: 'Bench press', sets: 4, reps: 6, muscle: 'chest', also: ['shoulders'] },
+        { name: 'Incline press machine', sets: 4, reps: 8, muscle: 'chest', note: 'Alternative: incline dumbbell press', also: ['shoulders'] },
         { name: 'Rear delt machine', sets: 3, reps: 10, muscle: 'rear-delts' },
-        { name: 'Seated rows', sets: 3, reps: 10, muscle: 'back' },
-        { name: 'Chest supported dumbbell rows', sets: 3, reps: 10, muscle: 'back' },
+        { name: 'Seated rows', sets: 3, reps: 10, muscle: 'back', also: ['rear-delts'] },
+        { name: 'Chest supported dumbbell rows', sets: 3, reps: 10, muscle: 'back', also: ['rear-delts'] },
         { name: 'Lateral raises', sets: 3, reps: 12, muscle: 'shoulders' },
       ],
     },
@@ -99,14 +101,14 @@ export const MUSCLES = {
 // Same fields as above; sets and reps are the starting target the first time one is logged.
 export const ALTERNATIVES = {
   chest: [
-    { name: 'Dumbbell bench press', sets: 3, reps: 10 },
-    { name: 'Chest press machine', sets: 3, reps: 10 },
-    { name: 'Incline bench press', sets: 3, reps: 8 },
-    { name: 'Smith machine incline press', sets: 3, reps: 8 },
+    { name: 'Dumbbell bench press', sets: 3, reps: 10, also: ['shoulders'] },
+    { name: 'Chest press machine', sets: 3, reps: 10, also: ['shoulders'] },
+    { name: 'Incline bench press', sets: 3, reps: 8, also: ['shoulders'] },
+    { name: 'Smith machine incline press', sets: 3, reps: 8, also: ['shoulders'] },
     { name: 'Cable flyes', sets: 3, reps: 12 },
     { name: 'Dumbbell flyes', sets: 3, reps: 12 },
-    { name: 'Dips', type: 'reps', sets: 3, reps: 10 },
-    { name: 'Push-ups', type: 'reps', sets: 3, reps: 15 },
+    { name: 'Dips', type: 'reps', sets: 3, reps: 10, also: ['shoulders'] },
+    { name: 'Push-ups', type: 'reps', sets: 3, reps: 15, also: ['shoulders'] },
   ],
   shoulders: [
     { name: 'Dumbbell shoulder press', sets: 3, reps: 10 },
@@ -126,10 +128,10 @@ export const ALTERNATIVES = {
     { name: 'Pull-ups', type: 'reps', sets: 3, reps: 8 },
     { name: 'Assisted pull-up machine', sets: 3, reps: 10 },
     { name: 'Close-grip lat pulldown', sets: 3, reps: 10 },
-    { name: 'One-arm dumbbell rows', sets: 3, reps: 10 },
-    { name: 'Machine rows', sets: 3, reps: 10 },
-    { name: 'T-bar rows', sets: 3, reps: 10 },
-    { name: 'Barbell rows', sets: 3, reps: 8 },
+    { name: 'One-arm dumbbell rows', sets: 3, reps: 10, also: ['rear-delts'] },
+    { name: 'Machine rows', sets: 3, reps: 10, also: ['rear-delts'] },
+    { name: 'T-bar rows', sets: 3, reps: 10, also: ['rear-delts'] },
+    { name: 'Barbell rows', sets: 3, reps: 8, also: ['rear-delts'] },
     { name: 'Straight-arm cable pulldowns', sets: 3, reps: 12 },
   ],
   quads: [

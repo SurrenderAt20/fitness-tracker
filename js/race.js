@@ -34,3 +34,44 @@ export function runRaces(entries, people, programKeys, { start, goal } = RACE) {
   races.push(cur);
   return races;
 }
+
+// Team Guinness: alongside the race, a week (Monday to Sunday) is a team week when both of you log
+// at least TEAM.goal program sessions in it. Every TEAM.pintEvery team weeks in a row, you have earned
+// a Guinness together. Weeks count from the week the first race started.
+export const TEAM = { goal: 4, pintEvery: 4 };
+
+// The Monday of an ISO date's week, as an ISO date. Works on the date alone, so time zones don't matter.
+export function mondayOf(iso) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+// entries: [{ person, date, day_key }]. today: ISO date.
+// Returns { weeks: [{ start, counts, done }] oldest first (the current week last), current, streak, best }.
+// The streak runs up to last week, plus this week once it is done, so an unfinished week never breaks it.
+export function teamWeeks(entries, people, programKeys, today, { start, goal } = { start: RACE.start, goal: TEAM.goal }) {
+  const first = mondayOf(start);
+  const now = mondayOf(today);
+  const weeks = [];
+  for (let d = new Date(`${first}T00:00:00Z`); d.toISOString().slice(0, 10) <= now; d.setUTCDate(d.getUTCDate() + 7)) {
+    weeks.push({ start: d.toISOString().slice(0, 10), counts: Object.fromEntries(people.map((p) => [p, 0])), done: false });
+  }
+  const at = new Map(weeks.map((w) => [w.start, w]));
+  for (const e of entries) {
+    if (!programKeys.includes(e.day_key) || !people.includes(e.person) || e.date < start) continue;
+    const w = at.get(mondayOf(e.date));
+    if (w) w.counts[e.person]++;
+  }
+  let run = 0;
+  let best = 0;
+  for (const w of weeks) {
+    w.done = people.every((p) => w.counts[p] >= goal);
+    run = w.done ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  const current = weeks.at(-1);
+  let streak = 0;
+  for (let i = weeks.length - (current.done ? 1 : 2); i >= 0 && weeks[i].done; i--) streak++;
+  return { weeks, current, streak, best };
+}
