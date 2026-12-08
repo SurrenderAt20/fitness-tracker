@@ -29,6 +29,13 @@ const shiftDays = (iso, n) => {
   d.setDate(d.getDate() + n);
   return isoOf(d);
 };
+const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+// When a workout started: the time logged with it, or for older ones the time it was saved that day.
+function timeOf(w) {
+  if (w.start_time) return w.start_time.slice(0, 5);
+  const c = w.created_at ? new Date(w.created_at) : null;
+  return c && !Number.isNaN(+c) && isoOf(c) === w.date ? hhmm(c) : null;
+}
 const niceDate = (iso) => dateOf(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const shortDate = (iso) => dateOf(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const dayByKey = (k) => DAYS.find((d) => d.key === k);
@@ -373,6 +380,7 @@ function buildForm(date, dayKey) {
     id: null,
     date,
     dayKey,
+    time: null, // set when you start logging, or when saved
     bodyWeight: null,
     photoPath: null,
     checkinDist: null,
@@ -394,6 +402,7 @@ function formFromWorkout(w) {
     id: w.id,
     date: w.date,
     dayKey: w.day_key,
+    time: timeOf(w),
     bodyWeight: w.body_weight_kg,
     photoPath: w.photo_path ?? null,
     // A workout still waiting in the outbox keeps its photo on the phone.
@@ -646,6 +655,11 @@ function renderLog() {
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
         <input type="date" id="date" value="${f.date}" max="${todayISO()}" aria-label="Workout date">
       </label>
+      <label class="today-date today-time${f.time ? '' : ' unset'}">
+        <span>${f.time ? `at ${f.time}` : f.date === todayISO() ? 'Time: now' : 'Add time'}</span>
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <input type="time" id="time" value="${f.time ?? ''}" aria-label="Start time">
+      </label>
       <button type="button" class="weighin" data-act="day" data-key="${WEIGH_IN.key}" aria-pressed="${isWeighIn}">Weigh-in only</button>
     </div>
     <h1 class="headline"><span class="outline">${esc(line1)}</span><span class="fill">${esc(line2)}</span></h1>
@@ -718,11 +732,28 @@ function renderLog() {
 
 // Mark the form as changed by hand so it is kept as a draft until saved.
 function touch() {
-  state.form.dirty = true;
+  const f = state.form;
+  f.dirty = true;
+  // The session starts when you start logging it.
+  if (!f.time && f.date === todayISO()) {
+    f.time = hhmm(new Date());
+    const label = viewLog.querySelector('.today-time');
+    if (label) {
+      label.classList.remove('unset');
+      label.querySelector('span').textContent = `at ${f.time}`;
+      label.querySelector('input').value = f.time;
+    }
+  }
   saveDraft();
 }
 
 viewLog.addEventListener('change', (e) => {
+  if (e.target.id === 'time') {
+    state.form.time = e.target.value || null;
+    touch();
+    renderLog();
+    return;
+  }
   if (e.target.id !== 'date' || !e.target.value) return;
   const dir = Math.sign(dateOf(e.target.value) - dateOf(state.form.date));
   state.form = buildForm(e.target.value, state.form.dayKey);
@@ -731,7 +762,7 @@ viewLog.addEventListener('change', (e) => {
 });
 
 viewLog.addEventListener('click', async (e) => {
-  if (e.target.id === 'date') {
+  if (e.target.id === 'date' || e.target.id === 'time') {
     try {
       e.target.showPicker?.();
     } catch {
@@ -959,7 +990,11 @@ async function save(btn) {
   const weekBefore = new Set(doneInWeek(f.date));
   // A new workout gets its id here, so a save that is retried later never adds a second copy.
   f.newId ||= newId();
+  // Today's session without a time gets the time it is saved.
+  if (!f.time && f.date === todayISO()) f.time = hhmm(new Date());
   const row = { id: f.id || f.newId, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight };
+  row.start_time = f.time;
+  if (!f.id) row.created_at = new Date().toISOString();
   if (f.photoData) {
     if (f.photoUploaded) row.photo_path = f.photoUploaded;
     // Sent when known, or to clear an old photo's distance.
@@ -1035,7 +1070,7 @@ function renderHistory() {
       const exercises = exerciseOrder(w.day_key, w.sets).filter((n) => w.sets.some((s) => s.exercise === n));
       return `<li class="h${open ? ' open' : ''}">
         <button type="button" class="h-head" data-act="toggle" data-id="${w.id}" aria-expanded="${open}">
-          <span class="h-date">${niceDate(w.date)}</span>
+          <span class="h-date">${niceDate(w.date)}${timeOf(w) ? `<small>${timeOf(w)}</small>` : ''}</span>
           <span class="h-day">${esc(dayName(w.day_key))}</span>
           <span class="h-bw">${w.pending ? '<span class="h-wait">Not uploaded</span>' : ''}${w.photo_path || w.pendingPhoto ? `<span class="h-cam" aria-label="Check-in photo">${ICON_CAMERA}</span>` : ''}${w.body_weight_kg != null ? `${fmt(w.body_weight_kg)} kg` : ''}</span>
         </button>
@@ -1663,7 +1698,7 @@ function renderRace() {
           .map(
             (e) => `<li class="t-${teamOf(e.person)}"><span class="dot"></span><span><b>${esc(e.person)}</b> ${esc(
               (dayByKey(e.day_key)?.headline ?? [dayName(e.day_key)]).join(' ')
-            )}</span><time>${niceDate(e.date)}</time></li>`
+            )}</span><time>${niceDate(e.date)}${timeOf(e) ? `, ${timeOf(e)}` : ''}</time></li>`
           )
           .join('')}</ul>`
       : `<p class="chart-empty">Save a session on the Log tab to score the first point.</p>`

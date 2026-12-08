@@ -13,6 +13,7 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 - `supabase/schema.sql`: the database tables
 - `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 - `supabase/checkin-location.sql`: how far the check-in was from the nearest PureGym, and which one
+- `supabase/workout-time.sql`: the time of day a workout started
 - `supabase/pints.sql`: which race's Guinness has been paid, with the photo of the pint
 - `supabase/push.sql` and `supabase/functions/notify/index.ts`: notifications (see below)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png`: lets the app open without a connection and be added to the home screen
@@ -23,7 +24,7 @@ Workouts saved without a connection wait on the phone (an "outbox") and upload b
 ## Connect Supabase
 
 1. Create a free project at supabase.com.
-2. In the project, open **SQL Editor**, paste `supabase/schema.sql` and run it. Then do the same with `supabase/checkin-photos.sql`, `supabase/checkin-location.sql` and `supabase/pints.sql`.
+2. In the project, open **SQL Editor**, paste `supabase/schema.sql` and run it. Then do the same with `supabase/checkin-photos.sql`, `supabase/checkin-location.sql`, `supabase/pints.sql` and `supabase/workout-time.sql`.
 3. Open **Project Settings → API** and copy the Project URL and the anon (publishable) key into `js/config.js`.
 
 Without these values, the app saves logs in the browser on the current device only.

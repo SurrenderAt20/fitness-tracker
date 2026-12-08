@@ -1837,3 +1837,22 @@ span.seg {
 .choice-item.current small {
   color: var(--blue-text);
 }
+
+/* ---------- Start time next to the date ---------- */
+.today-top {
+  justify-content: flex-start;
+}
+.today-top .weighin {
+  margin-left: auto;
+}
+.today-time {
+  margin-left: 4px;
+}
+.today-time.unset span {
+  opacity: 0.75;
+}
+.h-date small {
+  margin-left: 6px;
+  color: var(--muted);
+  font: 500 12px var(--sans);
+}
