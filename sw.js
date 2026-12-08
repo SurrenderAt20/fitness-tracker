@@ -4,7 +4,7 @@
 const V = new URL(location.href).searchParams.get('v') || 'dev';
 const SHELL = `ft-shell-${V}`;
 const RUNTIME = 'ft-runtime';
-const MODULES = ['app', 'program', 'config', 'store', 'picker', 'camera', 'puregym', 'race'];
+const MODULES = ['app', 'program', 'config', 'store', 'picker', 'choice', 'camera', 'puregym', 'race'];
 const FILES = ['./', 'icon.svg', 'icon-192.png', 'manifest.webmanifest', `css/style.css?v=${V}`, ...MODULES.map((m) => `js/${m}.js?v=${V}`)];
 // Third-party files the app needs: the Supabase client and the fonts.
 const CDN = /^https:\/\/(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;

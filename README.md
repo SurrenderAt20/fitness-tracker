@@ -5,10 +5,11 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 ## Files
 
 - `index.html`, `css/style.css`: the page
-- `js/program.js`: the training program (days, exercises, target sets × reps). Edit this to change the program.
+- `js/program.js`: the training program (days, exercises, target sets × reps, muscle groups) and the alternatives offered by Swap. Edit this to change the program.
 - `js/config.js`: the people and the Supabase connection
 - `js/store.js`: saving and loading (Supabase, or this device only when Supabase isn't set up)
 - `js/picker.js`: the scroll-or-type number picker
+- `js/choice.js`: the list sheet used by Swap
 - `supabase/schema.sql`: the database tables
 - `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 - `supabase/checkin-location.sql`: how far the check-in was from the nearest PureGym, and which one

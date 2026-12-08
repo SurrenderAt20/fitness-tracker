@@ -1,7 +1,8 @@
 // Load sibling files with the same version stamp as this one (see index.html),
 // so an update is never mixed with old cached files.
 const V = new URL(import.meta.url).search;
-const { PROGRAM, WEIGH_IN } = await import(`./program.js${V}`);
+const { PROGRAM, WEIGH_IN, MUSCLES, ALTERNATIVES } = await import(`./program.js${V}`);
+const { openChoice } = await import(`./choice.js${V}`);
 const config = await import(`./config.js${V}`);
 const { createStore, newId } = await import(`./store.js${V}`);
 const { openPicker } = await import(`./picker.js${V}`);
@@ -97,12 +98,37 @@ async function collapseOut(el) {
 
 /* ---------- exercise types: weight (kg × reps), reps (reps only), cardio (minutes) ---------- */
 
+// Alternatives from the Swap list, each knowing its muscle group.
+const ALT_LIST = Object.entries(ALTERNATIVES).flatMap(([muscle, list]) => list.map((e) => ({ ...e, muscle })));
+
 function exDef(name) {
   for (const d of DAYS) {
     const e = d.exercises.find((x) => x.name === name);
     if (e) return e;
   }
-  return null;
+  return ALT_LIST.find((e) => e.name === name) ?? null;
+}
+const muscleOf = (name) => exDef(name)?.muscle ?? null;
+// Every exercise for a muscle group: the program's own first, then the alternatives.
+const PROGRAM_EXERCISES = [...new Map(PROGRAM.days.flatMap((d) => d.exercises).map((e) => [e.name, e])).values()];
+const ALL_EXERCISES = [...PROGRAM_EXERCISES, ...ALT_LIST];
+const exercisesFor = (muscle) => ALL_EXERCISES.filter((e) => e.muscle === muscle);
+
+// A form exercise for `name`, with sets from last time (cardio starts from its target).
+function formExercise(name, date, excludeId, orig = name, dayKey = null) {
+  // The day's own entry first: the same bike is 30 or 60 min depending on the day.
+  const def = dayByKey(dayKey)?.exercises.find((e) => e.name === name) ?? exDef(name);
+  const type = def?.type ?? 'weight';
+  const last = lastSets(name, date, excludeId);
+  const sets = last && type !== 'cardio' ? fromDb(last) : defaultSets(def);
+  return { name, orig, type, note: def?.note, target: targetOf(def), sets, skipped: false };
+}
+
+// If this day was last logged with an alternative instead of the program's exercise, start with that again.
+function lastSwap(dayKey, ex, date) {
+  const w = state.workouts.find((x) => x.day_key === dayKey && x.date <= date && x.sets.length);
+  const slot = w && slotsOf(w).find((x) => x.orig === ex.name);
+  return slot && slot.name !== ex.name ? slot.name : null;
 }
 const typeOf = (name) => exDef(name)?.type ?? 'weight';
 const unitOf = (type) => (type === 'weight' ? 'kg' : type === 'reps' ? 'reps' : 'min');
@@ -154,9 +180,40 @@ const viewRace = $('#view-race');
 /* ---------- reading the logged data ---------- */
 
 function exerciseOrder(dayKey, sets) {
-  const names = (dayByKey(dayKey)?.exercises ?? []).map((e) => e.name);
-  for (const s of sets) if (!names.includes(s.exercise)) names.push(s.exercise);
-  return names;
+  return slotsOf({ day_key: dayKey, sets }).map((x) => x.name);
+}
+
+// Which program exercise each swapped-in alternative replaced, saved on the phone where it was logged.
+const SWAPS = 'ft.swaps.v1';
+const words = (n) => new Set(n.toLowerCase().match(/[a-z]+/g));
+const overlap = (a, b) => [...words(a)].filter((x) => words(b).has(x)).length;
+
+// The exercises of a saved workout in program order. A swapped-in alternative takes the place of the
+// program exercise it replaced: as saved on this phone, or else the unlogged one of the same muscle
+// group with the most similar name.
+function slotsOf(w) {
+  const logged = [...new Set(w.sets.map((s) => s.exercise))];
+  const program = dayByKey(w.day_key)?.exercises ?? [];
+  const extras = logged.filter((n) => !program.some((e) => e.name === n));
+  const saved = (w.id && readJson(SWAPS, {})[w.id]) || {};
+  const placed = new Map(); // program name → alternative
+  const open = program.filter((e) => !logged.includes(e.name));
+  for (const n of [...extras]) {
+    const target = open.find((e) => e.name === saved[n]);
+    if (target && !placed.has(target.name)) {
+      placed.set(target.name, n);
+      extras.splice(extras.indexOf(n), 1);
+    }
+  }
+  for (const n of [...extras]) {
+    const fits = open.filter((e) => !placed.has(e.name) && muscleOf(n) && e.muscle === muscleOf(n));
+    if (!fits.length) continue;
+    const best = fits.reduce((a, b) => (overlap(n, b.name) > overlap(n, a.name) ? b : a));
+    placed.set(best.name, n);
+    extras.splice(extras.indexOf(n), 1);
+  }
+  const slots = program.map((e) => (placed.has(e.name) ? { name: placed.get(e.name), orig: e.name } : { name: e.name, orig: e.name }));
+  return [...slots, ...extras.map((n) => ({ name: n, orig: n }))];
 }
 
 // Most recent sets for an exercise, before (or on) a date, ignoring one workout.
@@ -321,10 +378,12 @@ function buildForm(date, dayKey) {
     checkinDist: null,
     checkinGym: null,
     exercises: day.exercises.map((ex) => {
+      const swap = lastSwap(dayKey, ex, date);
+      if (swap) return formExercise(swap, date, null, ex.name, dayKey);
       const last = lastSets(ex.name, date, null);
       // Cardio always starts from the day's target; the same bike is 30 or 60 min depending on the day.
       const sets = last && ex.type !== 'cardio' ? fromDb(last) : defaultSets(ex);
-      return { name: ex.name, type: ex.type ?? 'weight', note: ex.note, target: targetOf(ex), sets, skipped: false };
+      return { name: ex.name, orig: ex.name, type: ex.type ?? 'weight', note: ex.note, target: targetOf(ex), sets, skipped: false };
     }),
   };
 }
@@ -341,11 +400,11 @@ function formFromWorkout(w) {
     photoData: w.pendingPhoto ?? undefined,
     checkinDist: w.checkin_distance_m ?? null,
     checkinGym: w.checkin_gym ?? null,
-    exercises: exerciseOrder(w.day_key, w.sets).map((name) => {
-      const def = day.exercises.find((e) => e.name === name);
+    exercises: slotsOf(w).map(({ name, orig }) => {
+      const def = exDef(name);
       const logged = w.sets.filter((s) => s.exercise === name).sort((a, b) => a.set_no - b.set_no);
       const sets = logged.length ? fromDb(logged).map((s) => ({ ...s, done: true })) : defaultSets(def);
-      return { name, type: typeOf(name), note: def?.note, target: targetOf(def), sets, skipped: !logged.length };
+      return { name, orig, type: typeOf(name), note: def?.note, target: targetOf(def), sets, skipped: !logged.length };
     }),
   };
 }
@@ -618,7 +677,7 @@ function renderLog() {
     html += `
       <section class="ex${ex.skipped ? ' skipped' : ''}" data-i="${i}">
         <header><h2>${esc(ex.name)}</h2><span class="ex-meta"><span class="target">${esc(ex.target)}</span>${ringHtml(ex)}</span></header>
-        ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
+        ${ex.orig && ex.orig !== ex.name ? `<p class="note swapped">Instead of ${esc(ex.orig)}</p>` : ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
         <p class="last">${
           last ? `Last time: ${last.map((s) => setText(ex.type, s.weight_kg, s.reps)).join(', ')}` : 'First time logging this'
         }</p>
@@ -633,7 +692,9 @@ function renderLog() {
               ? '<span></span>'
               : `<button type="button" class="pill" data-act="sets" data-i="${i}">${ex.sets.length} ${ex.sets.length === 1 ? 'set' : 'sets'}</button>`
           }
-          <button type="button" class="link" data-act="skip" data-i="${i}">${ex.skipped ? 'Include' : 'Skip today'}</button>
+          <span class="ex-acts">${
+            muscleOf(ex.orig ?? ex.name) ? `<button type="button" class="link" data-act="swap" data-i="${i}">Swap</button>` : ''
+          }<button type="button" class="link" data-act="skip" data-i="${i}">${ex.skipped ? 'Include' : 'Skip today'}</button></span>
         </div>
       </section>`;
   });
@@ -825,6 +886,38 @@ viewLog.addEventListener('click', async (e) => {
       renderLog();
       break;
 
+    case 'swap': {
+      const orig = ex.orig ?? ex.name;
+      const muscle = muscleOf(orig);
+      const taken = new Set(f.exercises.filter((x) => x !== ex).map((x) => x.name));
+      const option = (e) => {
+        const last = lastSets(e.name, f.date, f.id);
+        return {
+          value: e.name,
+          label: e.name,
+          sub: e.name === orig ? 'In the program' : last ? `Last time: ${last.map((s) => setText(typeOf(e.name), s.weight_kg, s.reps)).join(', ')}` : '',
+          current: e.name === ex.name,
+        };
+      };
+      const list = exercisesFor(muscle).filter((e) => !taken.has(e.name));
+      const name = await openChoice({
+        title: `${MUSCLES[muscle] ?? 'Swap'}: swap ${orig}`,
+        groups: [
+          { label: 'Program', options: list.filter((e) => PROGRAM_EXERCISES.includes(e)).map(option) },
+          { label: 'Alternatives', options: list.filter((e) => !PROGRAM_EXERCISES.includes(e)).map(option) },
+        ],
+      });
+      if (!name || name === ex.name) break;
+      f.exercises[i] = formExercise(name, f.date, f.id, orig, f.dayKey);
+      touch();
+      renderLog();
+      const sec = viewLog.querySelector(`.ex[data-i="${i}"]`);
+      play(sec?.querySelector('h2'), [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 240 });
+      enter(sec?.querySelectorAll('.sets .cell') ?? [], { dy: -6, stagger: 25, duration: 220 });
+      toast(name === orig ? `Back to ${name}` : `Swapped to ${name}`);
+      break;
+    }
+
     case 'save':
       await save(b);
       break;
@@ -874,6 +967,15 @@ async function save(btn) {
       row.checkin_distance_m = f.checkinDist ?? null;
       row.checkin_gym = f.checkinGym ?? null;
     }
+  }
+  const swaps = Object.fromEntries(f.exercises.filter((x) => !x.skipped && x.orig && x.orig !== x.name).map((x) => [x.name, x.orig]));
+  try {
+    const all = readJson(SWAPS, {});
+    if (Object.keys(swaps).length) all[row.id] = swaps;
+    else delete all[row.id];
+    localStorage.setItem(SWAPS, JSON.stringify(all));
+  } catch {
+    /* only a hint for the order of exercises */
   }
   const entry = {
     row,
@@ -1332,7 +1434,7 @@ function renderStats() {
   html += `</section>`;
 
   // Exercises in program order. The first one with data opens by itself.
-  const names = [...new Set(PROGRAM.days.flatMap((d) => d.exercises.map((e) => e.name)))];
+  const names = ALL_EXERCISES.map((e) => e.name);
   const rows = names
     .map((name) => ({ name, type: typeOf(name), ...exerciseSessions(name) }))
     .filter((r) => r.sessions.length);
@@ -1602,11 +1704,7 @@ function renderRace() {
 /* ---------- records: both people's best lifts side by side ---------- */
 
 // Every exercise in the program that has a weight or reps, in program order.
-const RECORD_EXERCISES = [
-  ...new Map(
-    PROGRAM.days.flatMap((d) => d.exercises).filter((e) => e.type !== 'cardio').map((e) => [e.name, e])
-  ).values(),
-];
+const RECORD_EXERCISES = ALL_EXERCISES.filter((e) => e.type !== 'cardio');
 
 // Body weight on a date: the weigh-in on or before it, else the first one after.
 function bodyWeightOn(person, date) {
