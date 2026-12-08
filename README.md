@@ -18,6 +18,8 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 - `supabase/push.sql` and `supabase/functions/notify/index.ts`: notifications (see below)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png`: lets the app open without a connection and be added to the home screen
 - `js/race.js`: the race rules (first to 10 sessions)
+- `backup/supabase-backup.mjs`: copies all tables and photos out of Supabase, and puts back what is missing (see below)
+- `supabase/heartbeat.sql`: a heartbeat the nightly backup writes, so the free project is never paused
 
 Workouts saved without a connection wait on the phone (an "outbox") and upload by themselves when the connection is back.
 
@@ -41,6 +43,19 @@ One-time setup in Supabase:
 4. **SQL Editor:** run `supabase/push.sql`.
 
 The app has no login. Anyone who has the page address can read and add logs.
+
+## Backup
+
+Supabase's free plan keeps no backups, and pauses a project after a week with too little activity.
+Every night the private repo [fitness-tracker-backup](https://github.com/SurrenderAt20/fitness-tracker-backup)
+runs `backup/supabase-backup.mjs` from this repo. It writes a heartbeat, so the project stays awake, and commits
+every table (`data/*.json` and `.csv`) and every new photo. GitHub emails the owner if a run fails.
+How to restore is in that repo's README.
+
+One-time setup: run `supabase/heartbeat.sql` in the SQL Editor.
+
+History has **Export all workouts**: a CSV with every set both people have logged. On a phone it opens the
+share sheet (save to Files, AirDrop, Messages), because an iPhone home-screen app can't download files.
 
 ## Run locally
 

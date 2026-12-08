@@ -1061,7 +1061,7 @@ function renderHistory() {
       <div class="empty-state">
         <p>No workouts logged for ${esc(state.person)} yet.</p>
         <button type="button" class="pill" data-act="go-log">Log a workout</button>
-      </div>`;
+      </div>${exportBox()}`;
     return;
   }
   viewHistory.innerHTML = `<ul class="hist">${state.workouts
@@ -1099,7 +1099,63 @@ function renderHistory() {
         }
       </li>`;
     })
-    .join('')}</ul>`;
+    .join('')}</ul>${exportBox()}`;
+}
+
+// Everything both people have logged, as a spreadsheet file to save or send.
+function exportBox() {
+  if (!state.everyone?.length) return '';
+  return `<div class="export">
+    <button type="button" class="pill" data-act="export">Export all workouts</button>
+    <p>A spreadsheet file (CSV) with every set ${esc(PEOPLE.join(' and '))} have logged. Save it in Files or send it somewhere safe.</p>
+  </div>`;
+}
+
+function workoutsCsv(workouts) {
+  const cell = (v) => {
+    const s = v == null ? '' : String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const rows = [['Date', 'Time', 'Person', 'Session', 'Exercise', 'Set', 'Weight (kg)', 'Reps', 'Minutes', 'Body weight (kg)']];
+  const list = [...workouts].sort(
+    (a, b) => a.date.localeCompare(b.date) || (timeOf(a) ?? '').localeCompare(timeOf(b) ?? '') || a.person.localeCompare(b.person)
+  );
+  for (const w of list) {
+    const head = [w.date, timeOf(w) ?? '', w.person, dayName(w.day_key)];
+    const bw = fmt(w.body_weight_kg);
+    const order = exerciseOrder(w.day_key, w.sets);
+    const rank = (n) => (order.includes(n) ? order.indexOf(n) : order.length);
+    const sets = [...w.sets].sort((a, b) => rank(a.exercise) - rank(b.exercise) || a.exercise.localeCompare(b.exercise) || a.set_no - b.set_no);
+    if (!sets.length) rows.push([...head, '', '', '', '', '', bw]);
+    for (const s of sets) {
+      const cardio = typeOf(s.exercise) === 'cardio';
+      rows.push([...head, s.exercise, s.set_no, cardio ? '' : fmt(s.weight_kg), cardio ? '' : s.reps, cardio ? s.reps : '', bw]);
+    }
+  }
+  return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+// Opens the share sheet on a phone (an installed iPhone web app can't download files); a download elsewhere.
+// Nothing is awaited before share(), so the tap still counts as the user's own action.
+async function exportWorkouts() {
+  const name = `fitness-tracker-${isoOf(new Date())}.csv`;
+  const file = new File(['\ufeff' + workoutsCsv(state.everyone)], name, { type: 'text/csv' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'Fitness Tracker workouts' });
+      return;
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    console.error(err);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
 viewHistory.addEventListener('click', async (e) => {
@@ -1109,6 +1165,9 @@ viewHistory.addEventListener('click', async (e) => {
   switch (b.dataset.act) {
     case 'go-log':
       setTab('log');
+      break;
+    case 'export':
+      exportWorkouts();
       break;
     case 'toggle': {
       const closing = state.openId === w.id;

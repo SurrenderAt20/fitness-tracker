@@ -770,6 +770,17 @@ span.seg {
   justify-content: space-between;
   margin-top: 10px;
 }
+.export {
+  margin: 28px 0 8px;
+  text-align: center;
+}
+.export p {
+  max-width: 32ch;
+  margin: 10px auto 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
 .empty-state {
   padding: 48px 0;
   text-align: center;
