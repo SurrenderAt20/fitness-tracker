@@ -35,7 +35,7 @@ function setUp() {
 }
 
 type Set = { exercise: string; weight_kg: number | null; reps: number | null };
-type Workout = { id: string; person: string; date: string; day_key: string; created_at: string; notified_at: string | null; sets: Set[] };
+type Workout = { id: string; person: string; date: string; day_key: string; note?: string | null; created_at: string; notified_at: string | null; sets: Set[] };
 type Race = { no: number; start: string; counts: Record<string, number>; winner: string | null; wonAt: string | null };
 
 const other = (p: string) => PEOPLE.find((x) => x !== p) ?? '';
@@ -154,6 +154,8 @@ async function announce(all: Workout[]) {
     const won = races.find((r) => r.wonAt === w.created_at && r.winner === w.person);
     const them = other(w.person);
     const prs = recordsIn(w, all);
+    // The note written with the workout ("First of two today") leads the message, in its own words.
+    const noteLine = w.note?.trim() ? `“${w.note.trim()}”` : '';
     const prLine = prs.length ? `${prs.length === 1 ? 'New PR' : `${prs.length} new PRs`}: ${prs.join(', ')}.` : '';
     const team = teamWeek(upTo, w.date);
     const before = teamWeek(upTo.filter((x) => x.id !== w.id), w.date);
@@ -169,11 +171,11 @@ async function announce(all: Workout[]) {
     const msg = won
       ? {
           title: `${w.person} won race ${won.no}, ${won.counts[w.person]}–${won.counts[them]}`,
-          body: [`You owe ${w.person} a Guinness, at a bar ${w.person} picks.`, prLine].filter(Boolean).join(' '),
+          body: [noteLine, `You owe ${w.person} a Guinness, at a bar ${w.person} picks.`, prLine].filter(Boolean).join(' '),
         }
       : {
           title: `${w.person} scored: ${DAYS[w.day_key]}${prs.length ? (prs.length === 1 ? ', with a new PR' : `, with ${prs.length} new PRs`) : ''}`,
-          body: [prLine, standing(races.at(-1)!, them), teamLine].filter(Boolean).join(' '),
+          body: [noteLine, prLine, standing(races.at(-1)!, them), teamLine].filter(Boolean).join(' '),
         };
     await send(them, { ...msg, tag: `race-${w.id}`, url: './#race' });
     if (teamDone) {
@@ -216,8 +218,11 @@ Deno.serve(async (req) => {
       if (!PEOPLE.includes(person)) return Response.json({ error: 'person must be one of ' + PEOPLE.join(', ') }, { status: 400 });
       return Response.json({ ok: true, sent: (await test(person)).length });
     }
+    const COLS = 'id, person, date, day_key, created_at, notified_at, sets(exercise, weight_kg, reps)';
     const read = async () => {
-      const { data, error } = await sb.from('workouts').select('id, person, date, day_key, created_at, notified_at, sets(exercise, weight_kg, reps)');
+      let { data, error } = await sb.from('workouts').select(`note, ${COLS}`);
+      // Before supabase/workout-note.sql has run there is no note column: read without it.
+      if (error?.message.includes('note')) ({ data, error } = await sb.from('workouts').select(COLS));
       if (error) throw new Error(`Reading workouts: ${error.message}`);
       return data as Workout[];
     };

@@ -5,7 +5,7 @@
 // notifications: savePushSub({ endpoint, person, p256dh, auth }), deletePushSub(endpoint).
 // saveWorkout is safe to repeat: a new workout gets its id on the phone, so a retry after a lost answer
 // updates the same row instead of adding a second one.
-// A workout is { id, person, date, day_key, start_time ('HH:MM:SS' or null), body_weight_kg, photo_path, checkin_distance_m, checkin_gym, created_at, sets: [...] }
+// A workout is { id, person, date, day_key, start_time ('HH:MM:SS' or null), note (text or null), body_weight_kg, photo_path, checkin_distance_m, checkin_gym, created_at, sets: [...] }
 // and a set is { exercise, set_no, weight_kg, reps }.
 
 export async function createStore({ SUPABASE_URL, SUPABASE_ANON_KEY }) {
@@ -44,10 +44,10 @@ function supabaseStore(sb) {
   return {
     kind: 'supabase',
     async listWorkouts(person) {
-      return readWorkouts(['id', 'person', 'date', 'day_key', 'start_time', 'body_weight_kg', 'photo_path', 'checkin_distance_m', 'checkin_gym', 'created_at'], person);
+      return readWorkouts(['id', 'person', 'date', 'day_key', 'start_time', 'note', 'body_weight_kg', 'photo_path', 'checkin_distance_m', 'checkin_gym', 'created_at'], person);
     },
     async listEveryone() {
-      return readWorkouts(['id', 'person', 'date', 'day_key', 'start_time', 'body_weight_kg', 'created_at']);
+      return readWorkouts(['id', 'person', 'date', 'day_key', 'start_time', 'note', 'body_weight_kg', 'created_at']);
     },
     async listPints() {
       const res = await sb.from('pints').select('race_no, winner, paid_at, photo_path');
@@ -86,6 +86,7 @@ function supabaseStore(sb) {
     async saveWorkout(w, sets) {
       const row = { person: w.person, date: w.date, day_key: w.day_key, body_weight_kg: w.body_weight_kg };
       if (w.start_time !== undefined) row.start_time = w.start_time;
+      if (w.note !== undefined) row.note = w.note;
       // Set by the phone for a new workout, so one saved offline keeps the time it was saved.
       if (w.created_at) row.created_at = w.created_at;
       // Only send the photo column when there is a photo, so saving works before the photo setup.
@@ -99,10 +100,12 @@ function supabaseStore(sb) {
         return check(res);
       };
       let res = await sb.from('workouts').upsert({ id, ...row });
-      // Before supabase/workout-time.sql has run there is no start_time column: save without it.
-      if (res.error && /start_time/.test(res.error.message)) {
-        delete row.start_time;
-        res = await sb.from('workouts').upsert({ id, ...row });
+      // Before supabase/workout-time.sql or workout-note.sql has run, the column is missing: save without it.
+      for (const col of ['start_time', 'note']) {
+        if (res.error && res.error.message.includes(col) && col in row) {
+          delete row[col];
+          res = await sb.from('workouts').upsert({ id, ...row });
+        }
       }
       failed(res);
       check(await sb.from('sets').delete().eq('workout_id', id));
@@ -148,6 +151,7 @@ function localStore() {
         day_key: w.day_key,
         body_weight_kg: w.body_weight_kg,
         start_time: w.start_time !== undefined ? w.start_time : k >= 0 ? all[k].start_time ?? null : null,
+        note: w.note !== undefined ? w.note : k >= 0 ? all[k].note ?? null : null,
         photo_path: w.photo_path !== undefined ? w.photo_path : k >= 0 ? all[k].photo_path ?? null : null,
         checkin_distance_m:
           w.checkin_distance_m !== undefined ? w.checkin_distance_m : k >= 0 ? all[k].checkin_distance_m ?? null : null,

@@ -413,6 +413,7 @@ function buildForm(date, dayKey) {
     date,
     dayKey,
     time: null, // set when you start logging, or when saved
+    note: '',
     bodyWeight: null,
     photoPath: null,
     checkinDist: null,
@@ -435,6 +436,7 @@ function formFromWorkout(w) {
     date: w.date,
     dayKey: w.day_key,
     time: timeOf(w),
+    note: w.note ?? '',
     bodyWeight: w.body_weight_kg,
     photoPath: w.photo_path ?? null,
     // A workout still waiting in the outbox keeps its photo on the phone.
@@ -752,6 +754,7 @@ function renderLog() {
     ? `<div class="progress"><div class="progress-bar"><i data-ratio="${ratio}" style="transform:scaleX(${prevRatio})"></i></div>
         <span>${checked} of ${total} sets done</span></div>`
     : '';
+  if (!isWeighIn) html += noteRow(f);
   html += `<div class="save-bar">${progress}<button type="button" class="save" data-act="save">${saveLabel}</button></div>`;
   viewLog.innerHTML = html;
   const bar = viewLog.querySelector('.progress-bar i');
@@ -778,6 +781,29 @@ function touch() {
   }
   saveDraft();
 }
+
+// A short note with the session. A new one goes into the other one's notification.
+const NOTE_MAX = 120;
+function noteRow(f) {
+  const them = other(state.person);
+  return `<label class="note-row">
+      <span class="note-label">${f.id ? 'Note' : `Note for ${esc(them)}`}</span>
+      <input id="wnote" type="text" maxlength="${NOTE_MAX}" enterkeyhint="done" autocomplete="off" autocapitalize="sentences"
+        placeholder="First of two sessions today" value="${esc(f.note ?? '')}">
+    </label>`;
+}
+
+viewLog.addEventListener('input', (e) => {
+  if (e.target.id !== 'wnote') return;
+  state.form.note = e.target.value;
+  touch();
+});
+viewLog.addEventListener('keydown', (e) => {
+  if (e.target.id === 'wnote' && e.key === 'Enter') {
+    e.preventDefault();
+    e.target.blur();
+  }
+});
 
 viewLog.addEventListener('change', (e) => {
   if (e.target.id === 'time') {
@@ -1061,6 +1087,8 @@ async function save(btn) {
   if (!f.time && f.date === todayISO()) f.time = hhmm(new Date());
   const row = { id: f.id || f.newId, person: state.person, date: f.date, day_key: f.dayKey, body_weight_kg: f.bodyWeight };
   row.start_time = f.time;
+  // A weigh-in has no note field; an edit of an old workout without the field keeps its note.
+  if (f.dayKey !== WEIGH_IN.key && f.note !== undefined) row.note = f.note.trim().replace(/\s+/g, ' ').slice(0, NOTE_MAX) || null;
   if (!f.id) row.created_at = new Date().toISOString();
   if (f.photoData) {
     if (f.photoUploaded) row.photo_path = f.photoUploaded;
@@ -1151,6 +1179,7 @@ function renderHistory() {
         ${
           open
             ? `<div class="h-body">
+              ${w.note ? `<p class="h-note">${esc(w.note)}</p>` : ''}
               ${exercises
                 .map(
                   (name) => `<div class="h-ex"><span class="h-name">${esc(name)}</span><span class="h-sets">${w.sets
@@ -1190,20 +1219,21 @@ function workoutsCsv(workouts) {
     const s = v == null ? '' : String(v);
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const rows = [['Date', 'Time', 'Person', 'Session', 'Exercise', 'Set', 'Weight (kg)', 'Reps', 'Minutes', 'Body weight (kg)']];
+  const rows = [['Date', 'Time', 'Person', 'Session', 'Exercise', 'Set', 'Weight (kg)', 'Reps', 'Minutes', 'Body weight (kg)', 'Note']];
   const list = [...workouts].sort(
     (a, b) => a.date.localeCompare(b.date) || (timeOf(a) ?? '').localeCompare(timeOf(b) ?? '') || a.person.localeCompare(b.person)
   );
   for (const w of list) {
     const head = [w.date, timeOf(w) ?? '', w.person, dayName(w.day_key)];
     const bw = fmt(w.body_weight_kg);
+    const note = w.note ?? '';
     const order = exerciseOrder(w.day_key, w.sets);
     const rank = (n) => (order.includes(n) ? order.indexOf(n) : order.length);
     const sets = [...w.sets].sort((a, b) => rank(a.exercise) - rank(b.exercise) || a.exercise.localeCompare(b.exercise) || a.set_no - b.set_no);
-    if (!sets.length) rows.push([...head, '', '', '', '', '', bw]);
+    if (!sets.length) rows.push([...head, '', '', '', '', '', bw, note]);
     for (const s of sets) {
       const cardio = typeOf(s.exercise) === 'cardio';
-      rows.push([...head, s.exercise, s.set_no, cardio ? '' : fmt(s.weight_kg), cardio ? '' : s.reps, cardio ? s.reps : '', bw]);
+      rows.push([...head, s.exercise, s.set_no, cardio ? '' : fmt(s.weight_kg), cardio ? '' : s.reps, cardio ? s.reps : '', bw, note]);
     }
   }
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
@@ -1932,7 +1962,7 @@ function renderRace() {
           .map(
             (e) => `<li class="t-${teamOf(e.person)}"><span class="dot"></span><span><b>${esc(e.person)}</b> ${esc(
               (dayByKey(e.day_key)?.headline ?? [dayName(e.day_key)]).join(' ')
-            )}</span><time>${niceDate(e.date)}${timeOf(e) ? `, ${timeOf(e)}` : ''}</time></li>`
+            )}${e.note ? `<q>${esc(e.note)}</q>` : ''}</span><time>${niceDate(e.date)}${timeOf(e) ? `, ${timeOf(e)}` : ''}</time></li>`
           )
           .join('')}</ul>`
       : `<p class="chart-empty">Save a session on the Log tab to score the first point.</p>`
