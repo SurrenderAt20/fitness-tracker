@@ -5,11 +5,11 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 ## Files
 
 - `index.html`, `css/style.css`: the page
-- `js/program.js`: the training program (days, exercises, target sets × reps, muscle groups) and the alternatives offered by Swap. Edit this to change the program.
+- `js/program.js`: the training program (days, exercises, target sets × reps, muscle groups) and the alternatives offered by Swap and Add exercise. Edit this to change the program.
 - `js/config.js`: the people and the Supabase connection
 - `js/store.js`: saving and loading (Supabase, or this device only when Supabase isn't set up)
 - `js/picker.js`: the scroll-or-type number picker
-- `js/choice.js`: the list sheet used by Swap
+- `js/choice.js`: the list sheet used by Swap and Add exercise
 - `supabase/schema.sql`: the database tables
 - `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 - `supabase/checkin-location.sql`: how far the check-in was from the nearest PureGym, and which one
@@ -44,6 +44,25 @@ One-time setup in Supabase:
 4. **SQL Editor:** run `supabase/push.sql`.
 
 The app has no login. Anyone who has the page address can read and add logs.
+
+## Read the data from another app
+
+Supabase gives the database a REST API, so another app can read the workouts without anything extra here. Send the publishable key from `js/config.js` (`SUPABASE_ANON_KEY`) in an `apikey` header. It works from a server and from a browser (CORS is open).
+
+Base URL: `https://wbnelfoqibgcjzooshng.supabase.co/rest/v1`
+
+| What | GET |
+| --- | --- |
+| Last workout with its sets | `/workouts?person=eq.Lasse&order=date.desc,created_at.desc&limit=1&select=date,day_key,start_time,note,sets(exercise,set_no,weight_kg,reps)` |
+| Sessions since a date | `/workouts?person=eq.Lasse&date=gte.2026-12-22&select=date,day_key&order=date` |
+| Body weight over time | `/workouts?person=eq.Lasse&body_weight_kg=not.is.null&select=date,body_weight_kg&order=date.desc` |
+| One exercise | `/sets?exercise=eq.Bench%20press&select=weight_kg,reps,workouts!inner(date,person)&workouts.person=eq.Lasse` |
+| Paid pints | `/pints?select=race_no,winner,paid_at` |
+
+- `day_key` is U1, L1, C, U2, L2 (see `js/program.js`) or W for a weigh-in. Cardio keeps its minutes in `reps`.
+- A reply holds at most 1000 rows; use `limit` and `offset` for more.
+- The race score, streaks and records are not in the database: the app works them out from the workouts (`js/race.js`).
+- The same key can also change and delete rows. Only send GET requests from another app.
 
 ## Backup
 

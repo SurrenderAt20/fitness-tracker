@@ -412,9 +412,6 @@ span.seg {
 .ring.full .ring-track {
   fill: var(--blue);
 }
-.ex.skipped .ring {
-  display: none;
-}
 .note,
 .last {
   margin: 4px 0 0;
@@ -628,14 +625,51 @@ span.seg {
 .link.danger {
   color: var(--danger);
 }
-.ex.skipped .sets,
-.ex.skipped .last,
-.ex.skipped .gain,
-.ex.skipped .pill {
-  opacity: 0.3;
+/* Exercises added to or left out of this workout only. */
+.add-ex {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 30px;
+  background: none;
+  border: 1.5px dashed var(--line);
+  border-radius: 14px;
+  color: var(--blue-text);
+  font: italic 800 19px/1 var(--cond);
+  transition: transform var(--dur-press) var(--ease-out);
 }
-.ex.skipped h2 {
+.add-ex:active {
+  transform: scale(0.97);
+}
+.left-out {
+  margin-top: 22px;
+}
+.left-out h2 {
+  margin: 0;
   color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.left-out ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.left-out li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.left-out .link {
+  flex: none;
+  color: var(--blue-text);
 }
 
 /* A short note with the session, sent along in the other one's notification. */
@@ -1609,28 +1643,101 @@ span.seg {
   width: 30px;
   height: 42px;
 }
-.race-won {
-  display: flex;
+/* The race counter: races won, and who owes whom. */
+.counter {
+  margin: 6px 0 30px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--surface);
+}
+.counter h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: center;
+}
+.tally {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
   gap: 14px;
-  align-items: center;
-  margin: 6px 0 22px;
-  padding: 14px 16px;
-  border-radius: 16px;
+  margin-top: 8px;
+}
+.tally > span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.tally > span:last-child {
+  align-items: flex-start;
+}
+.tally b,
+.tally em {
+  font: italic 800 60px/0.85 var(--cond);
+  font-variant-numeric: tabular-nums;
+}
+.tally b {
+  color: var(--team);
+}
+.tally em {
+  color: var(--muted);
+}
+.tally small {
+  color: var(--team-text);
+  font: 600 14px var(--sans);
+}
+.debt {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 14px;
   background: var(--team-soft);
 }
-.race-won .pint {
-  flex: none;
+.debt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
-.race-won p {
+.debt-head p {
+  margin: 0;
+  color: var(--team-text);
+  font: italic 800 24px/1 var(--cond);
+  text-transform: uppercase;
+}
+.debt-pints {
+  flex: none;
+  display: flex;
+}
+.debt-pints .pint + .pint {
+  margin-left: -8px;
+}
+.debt ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.debt li {
+  margin-top: 8px;
+}
+.debt li p {
   margin: 0;
   font-size: 14px;
   line-height: 1.4;
 }
-.race-won .race-won-title {
-  margin-bottom: 2px;
-  color: var(--team-text);
-  font: italic 800 22px/1 var(--cond);
-  text-transform: uppercase;
+.settled {
+  margin: 16px 0 0;
+  font-size: 15px;
+  text-align: center;
+}
+.paid-races {
+  margin-top: 8px;
+}
+.paid-races summary {
+  color: var(--muted);
+  font: 500 15px/44px var(--sans);
+  cursor: pointer;
 }
 .race-feed,
 .race-results {
@@ -1704,9 +1811,6 @@ span.seg {
 }
 
 /* ---------- Pints owed and paid ---------- */
-.race-won .pint {
-  align-self: flex-start;
-}
 .pint-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1732,9 +1836,6 @@ span.seg {
 }
 .pint-status .paid {
   color: var(--team-text);
-}
-.pint-status .owed {
-  color: #ffc46b;
 }
 .pint-status .link {
   min-height: 44px;
@@ -1857,6 +1958,33 @@ span.seg {
   max-height: 82vh;
   max-height: 82dvh;
 }
+/* Muscle groups to show, in one row that scrolls sideways. */
+.choice-filter {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  margin: 14px -16px 0;
+  padding: 0 16px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.choice-filter button {
+  appearance: none;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 500 15px/1 var(--sans);
+}
+.choice-filter button[aria-pressed='true'] {
+  background: var(--text);
+  color: var(--bg);
+}
 .choice-list {
   flex: 1;
   min-height: 0;
@@ -1875,6 +2003,7 @@ span.seg {
   appearance: none;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 3px;
   width: 100%;
   min-height: 52px;

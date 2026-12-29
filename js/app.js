@@ -43,6 +43,8 @@ const dayName = (k) => dayByKey(k)?.name ?? k;
 
 const ICON_CAMERA =
   '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8h3.2l1.8-2.6h7l1.8 2.6h3.2v11h-17z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.2" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+const ICON_PLUS =
+  '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>';
 const ICON_UP = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5l4.5 5H7.5v4h-3v-4H1.5z" fill="currentColor"/></svg>';
 const ICON_STAR =
   '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7 7.5.7-5.6 5 1.7 7.3L12 18.2 5.4 22l1.7-7.3-5.6-5L9 9z" fill="currentColor"/></svg>';
@@ -191,6 +193,7 @@ function exerciseOrder(dayKey, sets) {
 }
 
 // Which program exercise each swapped-in alternative replaced, saved on the phone where it was logged.
+// An exercise added to the day points to itself, so it is never taken for a swap and stays on that day only.
 const SWAPS = 'ft.swaps.v1';
 const words = (n) => new Set(n.toLowerCase().match(/[a-z]+/g));
 const overlap = (a, b) => [...words(a)].filter((x) => words(b).has(x)).length;
@@ -213,6 +216,7 @@ function slotsOf(w) {
     }
   }
   for (const n of [...extras]) {
+    if (saved[n]) continue; // added on top of the program, not a swap
     const fits = open.filter((e) => !placed.has(e.name) && muscleOf(n) && e.muscle === muscleOf(n));
     if (!fits.length) continue;
     const best = fits.reduce((a, b) => (overlap(n, b.name) > overlap(n, a.name) ? b : a));
@@ -446,8 +450,9 @@ function formFromWorkout(w) {
     exercises: slotsOf(w).map(({ name, orig }) => {
       const def = exDef(name);
       const logged = w.sets.filter((s) => s.exercise === name).sort((a, b) => a.set_no - b.set_no);
-      const sets = logged.length ? fromDb(logged).map((s) => ({ ...s, done: true })) : defaultSets(def);
-      return { name, orig, type: typeOf(name), note: def?.note, target: targetOf(def), sets, skipped: !logged.length };
+      // One that wasn't logged starts from last time's numbers if you add it back.
+      const sets = logged.length ? fromDb(logged).map((s) => ({ ...s, done: true })) : formExercise(name, w.date, w.id, orig, w.day_key).sets;
+      return { name, orig, type: typeOf(name), note: def?.note, target: targetOf(def), sets, skipped: !logged.length, added: !day.exercises.some((e) => e.name === orig) };
     }),
   };
 }
@@ -717,13 +722,12 @@ function renderLog() {
   let total = 0;
   let checked = 0;
   f.exercises.forEach((ex, i) => {
-    if (!ex.skipped) {
-      total += ex.sets.length;
-      checked += ex.sets.filter((s) => s.done).length;
-    }
+    if (ex.skipped) return; // listed below, with a button to add it back
+    total += ex.sets.length;
+    checked += ex.sets.filter((s) => s.done).length;
     const last = lastSets(ex.name, f.date, f.id, ex.type === 'cardio' ? f.dayKey : null);
     html += `
-      <section class="ex${ex.skipped ? ' skipped' : ''}" data-i="${i}">
+      <section class="ex" data-i="${i}">
         <header><h2>${esc(ex.name)}</h2><span class="ex-meta"><span class="target">${esc(ex.target)}</span>${ringHtml(ex)}</span></header>
         ${ex.orig && ex.orig !== ex.name ? `<p class="note swapped">Instead of ${esc(ex.orig)}</p>` : ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}
         <p class="last">${
@@ -742,10 +746,22 @@ function renderLog() {
           }
           <span class="ex-acts">${
             muscleOf(ex.orig ?? ex.name) ? `<button type="button" class="link" data-act="swap" data-i="${i}">Swap</button>` : ''
-          }<button type="button" class="link" data-act="skip" data-i="${i}">${ex.skipped ? 'Include' : 'Skip today'}</button></span>
+          }<button type="button" class="link" data-act="remove" data-i="${i}" aria-label="Remove ${esc(ex.name)}">Remove</button></span>
         </div>
       </section>`;
   });
+
+  if (!isWeighIn) {
+    html += `<button type="button" class="add-ex" data-act="add">${ICON_PLUS}Add exercise</button>`;
+    const out = f.exercises.map((ex, i) => ({ ex, i })).filter(({ ex }) => ex.skipped);
+    if (out.length) {
+      html += `<section class="left-out"><h2>Not in this workout</h2><ul>${out
+        .map(
+          ({ ex, i }) => `<li><span>${esc(ex.name)}</span><button type="button" class="link" data-act="restore" data-i="${i}" aria-label="Add back ${esc(ex.name)}">Add back</button></li>`
+        )
+        .join('')}</ul></section>`;
+    }
+  }
 
   const ratio = total ? checked / total : 0;
   const prevBar = viewLog.querySelector('.progress-bar i');
@@ -763,6 +779,13 @@ function renderLog() {
     bar.style.transform = `scaleX(${ratio})`;
   }
   popNewChips();
+}
+
+// Bring an exercise that was just added into view.
+function showExercise(i) {
+  const sec = viewLog.querySelector(`.ex[data-i="${i}"]`);
+  sec?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  play(sec, [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 240 });
 }
 
 // Mark the form as changed by hand so it is kept as a draft until saved.
@@ -969,11 +992,50 @@ viewLog.addEventListener('click', async (e) => {
       break;
     }
 
-    case 'skip':
-      ex.skipped = !ex.skipped;
+    // Removing only leaves the exercise out of this workout; what was filled in stays until it is saved.
+    case 'remove':
+      ex.skipped = true;
       touch();
       renderLog();
+      toast(`${ex.name} removed`);
       break;
+
+    case 'restore':
+      ex.skipped = false;
+      touch();
+      renderLog();
+      showExercise(i);
+      break;
+
+    case 'add': {
+      const inUse = new Set(f.exercises.filter((x) => !x.skipped).map((x) => x.name));
+      const name = await openChoice({
+        title: 'Add exercise to this workout',
+        filter: true,
+        groups: Object.entries(MUSCLES).map(([muscle, label]) => ({
+          label,
+          options: exercisesFor(muscle)
+            .filter((e) => !inUse.has(e.name))
+            .map((e) => {
+              const last = lastSets(e.name, f.date, f.id);
+              return {
+                value: e.name,
+                label: e.name,
+                sub: last ? `Last time: ${last.map((s) => setText(typeOf(e.name), s.weight_kg, s.reps)).join(', ')}` : '',
+              };
+            }),
+        })),
+      });
+      if (!name) break;
+      let at = f.exercises.findIndex((x) => x.name === name);
+      if (at >= 0) f.exercises[at].skipped = false;
+      else at = f.exercises.push({ ...formExercise(name, f.date, f.id), added: true }) - 1;
+      touch();
+      renderLog();
+      showExercise(at);
+      toast(`${name} added`);
+      break;
+    }
 
     case 'swap': {
       const orig = ex.orig ?? ex.name;
@@ -997,7 +1059,7 @@ viewLog.addEventListener('click', async (e) => {
         ],
       });
       if (!name || name === ex.name) break;
-      f.exercises[i] = formExercise(name, f.date, f.id, orig, f.dayKey);
+      f.exercises[i] = { ...formExercise(name, f.date, f.id, orig, f.dayKey), added: ex.added };
       touch();
       renderLog();
       const sec = viewLog.querySelector(`.ex[data-i="${i}"]`);
@@ -1100,7 +1162,7 @@ async function save(btn) {
   }
   // Records are celebrated when a workout is first saved, not when an old one is edited.
   const records = wasUpdate ? [] : recordsIn({ ...row, created_at: row.created_at ?? new Date().toISOString(), sets }, state.workouts);
-  const swaps = Object.fromEntries(f.exercises.filter((x) => !x.skipped && x.orig && x.orig !== x.name).map((x) => [x.name, x.orig]));
+  const swaps = Object.fromEntries(f.exercises.filter((x) => !x.skipped && (x.added || (x.orig && x.orig !== x.name))).map((x) => [x.name, x.added ? x.name : x.orig]));
   try {
     const all = readJson(SWAPS, {});
     if (Object.keys(swaps).length) all[row.id] = swaps;
@@ -1888,6 +1950,57 @@ function teamHtml() {
   </section>`;
 }
 
+// The race counter: races won by each, who owes whom, each unpaid pint with its Paid buttons, and the paid
+// ones folded away. `past` holds the finished races, newest first.
+function counterHtml(past) {
+  if (!past.length) return '';
+  const paidFor = (r) => (state.pints ?? []).find((x) => x.race_no === r.no && x.winner === r.winner);
+  const wins = (p) => past.filter((r) => r.winner === p);
+  const result = (r) => `${r.counts[r.winner]}–${r.counts[other(r.winner)]}`;
+  const wonOn = (r) => niceDate(r.wonAt.slice(0, 10));
+  const [a, b] = PEOPLE;
+
+  // One block per person who is owed something.
+  const debts = PEOPLE.map((w) => {
+    const owed = wins(w).filter((r) => !paidFor(r));
+    if (!owed.length) return '';
+    return `<div class="debt t-${teamOf(w)}">
+      <div class="debt-head"><p>${esc(other(w))} owes ${esc(w)} ${owed.length === 1 ? 'a Guinness' : `${owed.length} pints of Guinness`}</p>
+        <span class="debt-pints" aria-hidden="true">${owed.slice(0, 5).map(() => PINT).join('')}</span></div>
+      <ul>${owed
+        .map(
+          (r) => `<li><p>Race ${r.no}: ${esc(w)} won ${result(r)} on ${wonOn(r)}</p>
+          <div class="pint-actions">
+            <button type="button" class="pill" data-act="pint-photo" data-no="${r.no}">Paid: photo of the pint</button>
+            <button type="button" class="link" data-act="pint-paid" data-no="${r.no}">Paid, no photo</button>
+          </div></li>`
+        )
+        .join('')}</ul>
+    </div>`;
+  }).join('');
+
+  const paid = past.filter(paidFor);
+  const cell = (p) => `<span class="t-${teamOf(p)}"><b>${wins(p).length}</b><small>${esc(p)}</small></span>`;
+  return `<section class="counter">
+    <h2>Races won</h2>
+    <div class="tally">${cell(a)}<em>–</em>${cell(b)}</div>
+    ${debts || '<p class="settled">All settled. Nobody owes a Guinness.</p>'}
+    ${
+      paid.length
+        ? `<details class="paid-races"><summary>Paid (${paid.length})</summary><ul class="race-results">${paid
+            .map((r) => {
+              const pay = paidFor(r);
+              return `<li class="t-${teamOf(r.winner)}"><span>Race ${r.no}</span><b>${esc(r.winner)}</b><span>${result(r)}</span><time>${wonOn(r)}</time>
+              <div class="pint-status"><span class="paid">${esc(other(r.winner))} paid ${niceDate(pay.paid_at.slice(0, 10))}</span><button type="button" class="link" data-act="pint-undo" data-no="${r.no}">Undo</button>${
+                pay.photo_path ? `<img src="${esc(store.photoUrl(pay.photo_path))}" alt="The pint for race ${r.no}" loading="lazy">` : ''
+              }</div></li>`;
+            })
+            .join('')}</ul></details>`
+        : ''
+    }
+  </section>`;
+}
+
 function renderRace() {
   if (!state.everyone) {
     viewRace.innerHTML = `<p class="chart-empty">Couldn't load the race. Check your connection and reopen the app.</p>`;
@@ -1921,24 +2034,7 @@ function renderRace() {
     </div>`;
   };
 
-  // Pints still owed: every won race without a matching payment, newest first.
-  const paidFor = (r) => (state.pints ?? []).find((x) => x.race_no === r.no && x.winner === r.winner);
-  const owed = past.filter((r) => !paidFor(r));
-  let html = owed
-    .map((r) => {
-      const loser = other(r.winner);
-      const w = firstName(r.winner);
-      return `<section class="race-won t-${teamOf(r.winner)}">
-      ${PINT}
-      <div><p class="race-won-title">${esc(loser)} owes ${esc(w)} a Guinness</p>
-      <p>${esc(w)} won race ${r.no}, ${r.counts[r.winner]}–${r.counts[loser]}, on ${niceDate(r.wonAt.slice(0, 10))}. ${esc(w)} picks the bar.</p>
-      <div class="pint-actions">
-        <button type="button" class="pill" data-act="pint-photo" data-no="${r.no}">Paid: photo of the pint</button>
-        <button type="button" class="link" data-act="pint-paid" data-no="${r.no}">Paid, no photo</button>
-      </div></div>
-    </section>`;
-    })
-    .join('');
+  let html = counterHtml(past);
   html += `
     <section class="race">
       <p class="race-no">Race ${cur.no}, counting since ${niceDate(cur.start)}</p>
@@ -1970,31 +2066,6 @@ function renderRace() {
 
   html += recordsHtml();
 
-  if (past.length) {
-    const wins = Object.fromEntries(PEOPLE.map((p) => [p, past.filter((r) => r.winner === p).length]));
-    const owes = Object.fromEntries(PEOPLE.map((p) => [p, owed.filter((r) => other(r.winner) === p).length]));
-    html += `<section class="stat-block"><h2>Results</h2>
-      <p class="chart-note">Pints won: ${PEOPLE.map((p) => `${esc(p)} ${wins[p]}`).join(', ')}. Still owed: ${PEOPLE.map(
-        (p) => `${esc(p)} ${owes[p]}`
-      ).join(', ')}.</p>
-      <ul class="race-results">${past
-        .map((r) => {
-          const pay = paidFor(r);
-          return `<li class="t-${teamOf(r.winner)}"><span>Race ${r.no}</span><b>${esc(r.winner)}</b><span>${r.counts[r.winner]}–${
-            r.counts[other(r.winner)]
-          }</span><time>${niceDate(r.wonAt.slice(0, 10))}</time>
-          <div class="pint-status">${
-            pay
-              ? `<span class="paid">Paid ${niceDate(pay.paid_at.slice(0, 10))}</span><button type="button" class="link" data-act="pint-undo" data-no="${r.no}">Undo</button>${
-                  pay.photo_path
-                    ? `<img src="${esc(store.photoUrl(pay.photo_path))}" alt="The pint for race ${r.no}" loading="lazy">`
-                    : ''
-                }`
-              : `<span class="owed">${esc(other(r.winner))} still owes the pint</span>`
-          }</div></li>`;
-        })
-        .join('')}</ul></section>`;
-  }
   html += `<section class="stat-block push-box" aria-live="polite"><h2>Notifications</h2><div class="push-body"></div></section>`;
   viewRace.innerHTML = html;
   updatePushBox();
