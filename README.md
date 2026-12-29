@@ -11,7 +11,7 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 - `js/picker.js`: the scroll-or-type number picker
 - `js/choice.js`: the list sheet used by Swap and Add exercise
 - `js/calc.js`: the sums for streaks, records and the weight trend, shared with the summary below
-- `js/summary.js` and `supabase/functions/summary/index.ts`: one reply with everything another app needs (see below)
+- `js/summary.js` and `supabase/functions/summary/`: one reply with everything another app needs (see below)
 - `supabase/schema.sql`: the database tables
 - `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 - `supabase/checkin-location.sql`: how far the check-in was from the nearest PureGym, and which one
@@ -68,7 +68,7 @@ One-time setup in Supabase:
 1. **Edge Functions → Deploy a new function → Via editor.** Name it `summary`, paste `supabase/functions/summary/index.ts`, and deploy.
 2. In the function's **Details** settings, turn off **Verify JWT**. The function asks for the publishable key itself.
 
-It copies the app's code when it is deployed, so deploy it again after changing `js/program.js`, `js/race.js`, `js/calc.js` or `js/summary.js`.
+`index.ts` is generated: it holds `source.ts` and the app's own files in one, as Supabase can't import them. After changing `source.ts`, `js/program.js`, `js/race.js`, `js/calc.js` or `js/summary.js`, run `node scripts/build-summary.mjs` and deploy it again.
 
 ### The raw data
 

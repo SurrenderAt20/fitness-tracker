@@ -1,5 +1,5 @@
 // Everything another app wants to know, worked out from the workouts by the app's own rules.
-// Used by supabase/functions/summary/index.ts, not by the page itself.
+// Used by supabase/functions/summary (see scripts/build-summary.mjs), not by the page itself.
 import { PROGRAM, WEIGH_IN, ALTERNATIVES } from './program.js';
 import { PEOPLE } from './config.js';
 import { RACE, runRaces, TEAM, teamWeeks, mondayOf } from './race.js';
