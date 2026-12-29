@@ -10,6 +10,8 @@ A simple workout log for Lasse and Audrius. Pick who is training, choose the day
 - `js/store.js`: saving and loading (Supabase, or this device only when Supabase isn't set up)
 - `js/picker.js`: the scroll-or-type number picker
 - `js/choice.js`: the list sheet used by Swap and Add exercise
+- `js/calc.js`: the sums for streaks, records and the weight trend, shared with the summary below
+- `js/summary.js` and `supabase/functions/summary/index.ts`: one reply with everything another app needs (see below)
 - `supabase/schema.sql`: the database tables
 - `supabase/checkin-photos.sql`: the photo column and storage bucket for gym check-in photos
 - `supabase/checkin-location.sql`: how far the check-in was from the nearest PureGym, and which one
@@ -47,6 +49,29 @@ The app has no login. Anyone who has the page address can read and add logs.
 
 ## Read the data from another app
 
+### The summary: everything in one call
+
+```
+GET https://wbnelfoqibgcjzooshng.supabase.co/functions/v1/summary
+apikey: <the publishable key from js/config.js>
+```
+
+The reply has:
+
+- `race` (number, score, leader, goal), `races_won`, `debts` (who owes whom a Guinness, and for which race) and `team_week`
+- `people.Lasse` and `people.Audrius`, each with `last_workout` (sets and note), `days_since_last`, `week` (sessions done, left and next), `streak`, `sessions` (month, year, total), `body_weight` (latest, trend, kg per week) and `records`
+
+It only reads, and the numbers come from the app's own code. Days follow Danish time.
+
+One-time setup in Supabase:
+
+1. **Edge Functions → Deploy a new function → Via editor.** Name it `summary`, paste `supabase/functions/summary/index.ts`, and deploy.
+2. In the function's **Details** settings, turn off **Verify JWT**. The function asks for the publishable key itself.
+
+It copies the app's code when it is deployed, so deploy it again after changing `js/program.js`, `js/race.js`, `js/calc.js` or `js/summary.js`.
+
+### The raw data
+
 Supabase gives the database a REST API, so another app can read the workouts without anything extra here. Send the publishable key from `js/config.js` (`SUPABASE_ANON_KEY`) in an `apikey` header. It works from a server and from a browser (CORS is open).
 
 Base URL: `https://wbnelfoqibgcjzooshng.supabase.co/rest/v1`
@@ -61,7 +86,7 @@ Base URL: `https://wbnelfoqibgcjzooshng.supabase.co/rest/v1`
 
 - `day_key` is U1, L1, C, U2, L2 (see `js/program.js`) or W for a weigh-in. Cardio keeps its minutes in `reps`.
 - A reply holds at most 1000 rows; use `limit` and `offset` for more.
-- The race score, streaks and records are not in the database: the app works them out from the workouts (`js/race.js`).
+- The race score, streaks and records are not in the database. Get them from the summary.
 - The same key can also change and delete rows. Only send GET requests from another app.
 
 ## Backup

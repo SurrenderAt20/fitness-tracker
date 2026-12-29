@@ -9,6 +9,7 @@ const { openPicker } = await import(`./picker.js${V}`);
 const { takePhoto } = await import(`./camera.js${V}`);
 const { PUREGYM_DK } = await import(`./puregym.js${V}`);
 const { RACE, runRaces, TEAM, teamWeeks } = await import(`./race.js${V}`);
+const { beats, topSet, weekRun, weightTrend, weeklyRate } = await import(`./calc.js${V}`);
 const { PEOPLE } = config;
 
 const DAYS = [...PROGRAM.days, WEIGH_IN];
@@ -282,20 +283,6 @@ function bestBefore(name, type, date, excludeId) {
   return best;
 }
 
-// Records (PRs). A set beats another when it is heavier, or as heavy with more reps; for reps
-// exercises, when it has more reps. Cardio has no records. Sets are in the database shape.
-function beats(type, a, b) {
-  if (!b) return true;
-  return type === 'weight' ? a.weight_kg > b.weight_kg || (a.weight_kg === b.weight_kg && a.reps > b.reps) : a.reps > b.reps;
-}
-function topSet(type, sets) {
-  let best = null;
-  for (const s of sets) {
-    if (s.reps == null || (type === 'weight' && s.weight_kg == null)) continue;
-    if (beats(type, s, best)) best = s;
-  }
-  return best;
-}
 // The records a workout set: each exercise whose best set beats every earlier session of that person.
 // The first time an exercise is logged is not a record.
 function recordsIn(w, history) {
@@ -339,30 +326,13 @@ function weekMap() {
 const isFullWeek = (set) => Boolean(set) && PROGRAM_KEYS.every((k) => set.has(k));
 const doneInWeek = (iso) => weekMap().get(weekStart(iso)) ?? new Set();
 
-// Counts weeks in a row that pass `test`. The current week adds once it passes,
-// but an unfinished current week never breaks the run.
-function weekRun(m, test) {
-  const thisWeek = weekStart(todayISO());
-  let streak = test(m.get(thisWeek)) ? 1 : 0;
-  for (let wk = shiftDays(thisWeek, -7); test(m.get(wk)); wk = shiftDays(wk, -7)) streak++;
-  let best = 0;
-  let run = 0;
-  const first = [...m.keys()].sort()[0];
-  if (first) {
-    for (let wk = first; wk <= thisWeek; wk = shiftDays(wk, 7)) {
-      run = test(m.get(wk)) ? run + 1 : 0;
-      best = Math.max(best, run);
-    }
-  }
-  return { streak, best };
-}
 const hasSession = (set) => Boolean(set?.size);
 
 function streakInfo() {
   const m = weekMap();
   return {
-    trained: weekRun(m, hasSession), // weeks with at least one session
-    full: weekRun(m, isFullWeek), // weeks with every program session
+    trained: weekRun(m, hasSession, weekStart(todayISO())), // weeks with at least one session
+    full: weekRun(m, isFullWeek, weekStart(todayISO())), // weeks with every program session
     thisWeek: m.get(weekStart(todayISO())) ?? new Set(),
   };
 }
@@ -1426,34 +1396,6 @@ function lineChart(points, unit, label, { trend = null } = {}) {
     <text x="${W - pr}" y="${H - 6}" text-anchor="end">${shortDate(points.at(-1).x)}</text>`
     }
   </svg>`;
-}
-
-// Body weight swings 1–2 kg with water and food. The trend smooths that out:
-// each weigh-in moves it part of the way, more the longer since the last one (about a week's memory).
-function weightTrend(points) {
-  let t = points[0].y;
-  let prev = dateOf(points[0].x);
-  return points.map((p, i) => {
-    if (i) {
-      const days = (dateOf(p.x) - prev) / 864e5;
-      t += (1 - Math.exp(-days / 7)) * (p.y - t);
-      prev = dateOf(p.x);
-    }
-    return { x: p.x, y: Math.round(t * 100) / 100 };
-  });
-}
-// kg per week: a straight line fitted through the trend over the last 4 weeks.
-function weeklyRate(trend) {
-  const end = dateOf(trend.at(-1).x);
-  const pts = trend
-    .map((p) => ({ d: (dateOf(p.x) - end) / 864e5, y: p.y }))
-    .filter((p) => p.d >= -28);
-  if (pts.length < 3 || -pts[0].d < 10) return null;
-  const mx = pts.reduce((a, p) => a + p.d, 0) / pts.length;
-  const my = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-  const cov = pts.reduce((a, p) => a + (p.d - mx) * (p.y - my), 0);
-  const vx = pts.reduce((a, p) => a + (p.d - mx) ** 2, 0);
-  return vx ? (cov / vx) * 7 : null;
 }
 
 function sparkline(values) {
